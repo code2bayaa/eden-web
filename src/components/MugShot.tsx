@@ -2,6 +2,12 @@ import { useEffect, useState } from 'react'
 import { Camera, Upload, UserCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { endpoint } from '../lib/eden'
+import { UploadJobCard } from './UploadProgressTracker'
+import {
+  broadcastQueuedUploadJob,
+  buildOptimisticJob,
+  useUploadJobsPoller,
+} from '../lib/uploadPolling'
 
 const HEAD_SHOT_LIMIT = 8 * 1024 * 1024
 
@@ -19,6 +25,19 @@ export function MugShot({
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
+
+  const headshotPoller = useUploadJobsPoller({
+    mode: 'business',
+    entityType: 'business_profile_image',
+    autoLoad: false,
+    listenBroadcast: false,
+    onJobCompleted: () => {
+      onSaved()
+    },
+    onJobFailed: (job) => {
+      toast.error(job.error || 'Could not upload the head shot')
+    },
+  })
 
   //re-runs after an upload, because saving swaps profile_path on the reloaded profile
   useEffect(() => {
@@ -97,10 +116,27 @@ export function MugShot({
         },
       )
 
-      const { status, message, error } = await res.json()
+      const payload = await res.json()
+      const { status, message, error } = payload
       setUploading(false)
 
       if (status) {
+        if (payload?.upload_id) {
+          const job = buildOptimisticJob('business', {
+            ...payload,
+            entity_type: 'business_profile_image',
+            action: 'upload',
+          })
+          headshotPoller.trackJob(job)
+          broadcastQueuedUploadJob('business', {
+            ...payload,
+            entity_type: 'business_profile_image',
+            action: 'upload',
+          })
+          toast.success('Head shot queued — waiting upload...')
+          pick(null)
+          return
+        }
         toast.success(message)
         pick(null)
         onSaved()
@@ -174,6 +210,18 @@ export function MugShot({
         </div>
 
         {file && <p className="mt-2 truncate text-xs text-sand-100/38">{file.name}</p>}
+        {headshotPoller.jobs.length > 0 && (
+          <div className="mt-3 grid gap-2">
+            {headshotPoller.jobs.slice(0, 1).map((job) => (
+              <UploadJobCard
+                key={job.id}
+                job={job}
+                compact
+                onDismiss={headshotPoller.dismissJob}
+              />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

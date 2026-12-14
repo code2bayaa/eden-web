@@ -1,13 +1,16 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
 import { AuthShell } from "./../components/AuthShell";
 import { Input } from "./../components/ui/input";
 import { Label } from "./../components/ui/label";
 import { Button } from "./../components/ui/button";
-import { toast, Toaster  } from "sonner";
-import { joinMpesaRoom, newSocketKey } from "../lib/mpesaRoom";
-import { useNavigate } from "@tanstack/react-router";
+import { toast, Toaster } from "sonner";
+import { hasSqlInjection, validateFormSecurity } from "../lib/formSecurity";
+import {
+  MONETIZATION_POLICY_VERSION,
+  MonetizationPolicyAgreement,
+} from "../components/MonetizationPolicyAgreement";
 
 export const Route = createFileRoute("/signup")({
   head: () => ({
@@ -21,161 +24,140 @@ export const Route = createFileRoute("/signup")({
   component: SignUp,
 });
 
-const schema = z.object({
-  name: z.string().trim().min(2, "Name must be at least 2 characters").max(80, "Name is too long"),
-  phone: z
-    .string()
-    .trim()
-    .regex(/^254\d{9}$/, "Phone must be in the format 254xxxxxxxxx"),
-  password: z.string().min(6, "Password must be at least 6 characters").max(72, "Password is too long"),
-});
+const schema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Name must be at least 2 characters")
+      .max(80, "Name is too long")
+      .refine((v) => !hasSqlInjection(v), "Invalid SQL injection pattern detected in studio name"),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^254\d{9}$/, "Phone must be in the format 254xxxxxxxxx")
+      .refine((v) => !hasSqlInjection(v), "Invalid characters detected in telephone"),
+    password: z
+      .string()
+      .min(6, "Password must be at least 6 characters")
+      .max(72, "Password is too long")
+      .refine((v) => !hasSqlInjection(v), "Invalid SQL injection pattern detected in password"),
+    confirmPassword: z
+      .string()
+      .refine((v) => !hasSqlInjection(v), "Invalid SQL injection pattern detected in password confirmation"),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Passwords do not match",
+    path: ["confirmPassword"],
+  });
 
 function SignUp() {
-  const [name, setName] = useState<String | any>("");
-  const [phone, setPhone] = useState<String | any>("");
-  const [password, setPassword] = useState<String | any>("");
+  const [name, setName] = useState<string>("");
+  const [phone, setPhone] = useState<string>("");
+  const [password, setPassword] = useState<string>("");
+  const [confirmPassword, setConfirmPassword] = useState<string>("");
+  const [agreedToPolicy, setAgreedToPolicy] = useState<boolean>(false);
+  const [honeypot, setHoneypot] = useState<string>("");
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [, setVerifyPhone] = useState<boolean>(false);
-  const [verify,setVerify] = useState<boolean>(false);
-  //the M-PESA push for the phone check - the API confirms it with Safaricom before creating the studio
-  const [checkout,setCheckout] = useState<string>("");
-  const [loading,setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(false);
 
-  const navigate = useNavigate()
+  const navigate = useNavigate();
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    // console.log("submitting..")
-    setLoading(true)
-    if(!checkout){
-      toast.error("Verify your phone number with M-PESA first")
-      setLoading(false)
+    setLoading(true);
+
+    const sec = validateFormSecurity({ name, phone, password, confirmPassword }, honeypot);
+    if (!sec.safe) {
+      setErrors(sec.fieldErrors);
+      setLoading(false);
+      toast.error(sec.message || "Security validation failed");
       return;
     }
-    
-    const result = schema.safeParse({ name, phone, password });
+
+    const result = schema.safeParse({ name, phone, password, confirmPassword });
+    const fieldErrors: Record<string, string> = {};
     if (!result.success) {
-      const fieldErrors: Record<string, string> = {};
       for (const issue of result.error.issues) {
-        fieldErrors[issue.path[0] as string] = issue.message;
+        const key = String(issue.path[0] || "name");
+        if (!fieldErrors[key]) fieldErrors[key] = issue.message;
       }
+    }
+    if (!agreedToPolicy) {
+      fieldErrors.policy = "You must agree to the Eden Monetization Policy & Agreement to register";
+    }
+    if (Object.keys(fieldErrors).length > 0) {
       setErrors(fieldErrors);
-      setLoading(false)
+      if (fieldErrors.policy) toast.error(fieldErrors.policy);
+      setLoading(false);
       return;
     }
     setErrors({});
-    const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_SIGN_UP : import.meta.env.VITE_SIGN_UP_LIVE}`,{
-      method:"POST",
-      credentials: "include",
-      body : JSON.stringify({
-        name,
-        password,
-        telephone:phone,
-        checkout
-      }),
-      headers: {
-        'Content-Type': 'application/json', // Indicates the body is JSON
-        'x-api-key':import.meta.env.VITE_API_KEY
-      },
-    });
 
-    const {status, error, message} = await res.json()
-
-    console.log(status,"status",message,"message")
-    setLoading(false)
-    if(error){
-      toast.error('Retry: ' + error)
-      return 
-    }
-    
-    if(status){
-      toast.success(message)
-      toast.success("Account created! Lights, camera, action.");
-//       navigate({
-//   to: "/users/$userId",
-//   params: { userId: "123" },
-// });
-      navigate({
-        to:"/signin"
-      })
-    }else{
-      toast.error(message)
-    }
-
-    return;
-      
-  }
-
-  const validatePhone = (phone:string) => {
-    const regex = /^254\d{9}$/;
-    return regex.test(phone);
-  };
-
-  const verifyPhone = async() => {
-    
-    setVerify(true)
-    const socketKey = newSocketKey()
-    if(validatePhone(phone) === false){
-      toast.error("Invalid Phone Number")
-      setVerify(false)
-      return false
-    }
-    const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_CHECK_PHONE : import.meta.env.VITE_CHECK_PHONE_LIVE}`,{
-      method:"POST",
-      body : JSON.stringify({
-        telephone:phone,
-        socket_key:socketKey
-      }),
-      headers: {
-        'Content-Type': 'application/json', // Indicates the body is JSON
-        'x-api-key':import.meta.env.VITE_API_KEY
-      },
-    });
-
-    const {status, data, message, sockets_url} = await res.json()
-
-    if(!status || data.ResponseCode !== "0"){
-      toast.error(message)
-      setVerify(false)
-      return false
-    }
-    setCheckout(data.CheckoutRequestID)
-    toast.info("Approve the M-PESA prompt on your phone, then sign up")
-    //start socket io
-    // console.log(data)
-
-    //signed room "<MerchantRequestID>$<key>" on the relay - a forged callback cannot reach it
-    const leave = joinMpesaRoom(sockets_url, data.MerchantRequestID, socketKey, async(data:any) => {
-      //check if payment was cancelled
-      // console.log(data)
-      if(data.ResultCode !== 0){
-        toast.error("transaction canceled")
-        leave();
-        return null
-      }
-      toast.success("success!")
-      setVerifyPhone(true)
-      setVerify(false)
-      leave()
-      await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_PAYMENT : import.meta.env.VITE_PAYMENT_LIVE}`,{
-        method:"POST",
-        credentials: "include",
-        body : JSON.stringify({
-          data: {...data, purpose:"verify studio"},
-          email:"",
-          type:"mpesa"
-        }),
-        headers: {
-          'Content-Type': 'application/json', // Indicates the body is JSON
-          'x-api-key':import.meta.env.VITE_API_KEY
+    try {
+      const res = await fetch(
+        `${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_SIGN_UP : import.meta.env.VITE_SIGN_UP_LIVE}`,
+        {
+          method: "POST",
+          credentials: "include",
+          body: JSON.stringify({
+            name: name.trim(),
+            password,
+            confirmPassword,
+            telephone: phone.trim(),
+            accept_monetization_policy: agreedToPolicy,
+            monetization_policy_version: MONETIZATION_POLICY_VERSION,
+            honeypot,
+          }),
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": import.meta.env.VITE_API_KEY,
+          },
         },
-      });        
-    })
+      );
+
+      const { status, error, message } = await res.json();
+
+      setLoading(false);
+      if (error) {
+        toast.error("Retry: " + error);
+        return;
+      }
+
+      if (status) {
+        toast.success(message);
+        toast.success("Account created! Lights, camera, action.");
+        navigate({
+          to: "/signin",
+        });
+      } else {
+        toast.error(message);
+      }
+    } catch {
+      setLoading(false);
+      toast.error("Could not create studio. Try again later.");
+    }
   }
+
   return (
     <>
       <Toaster richColors position="top-center" />
       <AuthShell title="Sign Up" subtitle="Reshape the Narrative.">
         <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+          {/* Honeypot anti-bot trap field */}
+          <div aria-hidden="true" className="pointer-events-none absolute -left-[9999px] h-0 w-0 overflow-hidden opacity-0">
+            <Label htmlFor="studio_website_hp">Website</Label>
+            <input
+              id="studio_website_hp"
+              name="website"
+              type="text"
+              tabIndex={-1}
+              autoComplete="off"
+              value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)}
+            />
+          </div>
+
           <div className="space-y-2">
             <Label htmlFor="name">Studio Name</Label>
             <Input
@@ -189,7 +171,6 @@ function SignUp() {
           </div>
 
           <div className="space-y-2">
-            <p>Phone Number Must Accept M-Pesa</p>
             <Label htmlFor="phone">Telephone</Label>
             <Input
               id="phone"
@@ -198,14 +179,6 @@ function SignUp() {
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
             />
-            <Button
-              type="button"
-              disabled={verify}
-              onClick={() => verifyPhone()}
-              className="w-[30%] m-[1%] bg-amber border-[#fff] border-1 rounded-md"
-            >
-              {verify ? "Verifying..." : "Verify"}
-            </Button>
             {errors.phone ? (
               <p className="text-xs text-destructive">{errors.phone}</p>
             ) : (
@@ -225,9 +198,31 @@ function SignUp() {
             {errors.password && <p className="text-xs text-destructive">{errors.password}</p>}
           </div>
 
+          <div className="space-y-2">
+            <Label htmlFor="confirmPassword">Confirm Password</Label>
+            <Input
+              id="confirmPassword"
+              type="password"
+              placeholder="••••••••"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
+            {errors.confirmPassword && <p className="text-xs text-destructive">{errors.confirmPassword}</p>}
+          </div>
+
+          <MonetizationPolicyAgreement
+            agreed={agreedToPolicy}
+            onChange={(val) => {
+              setAgreedToPolicy(val);
+              if (val) setErrors((prev) => ({ ...prev, policy: "" }));
+            }}
+            accountType="studio"
+            error={errors.policy}
+          />
+
           <Button
             type="submit"
-            disabled={loading}
+            disabled={loading || !agreedToPolicy}
             className="w-full uppercase tracking-widest"
             style={{ background: "var(--gradient-primary)", boxShadow: "var(--shadow-glow)" }}
           >
@@ -245,4 +240,3 @@ function SignUp() {
     </>
   );
 }
-

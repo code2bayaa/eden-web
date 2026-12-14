@@ -274,10 +274,11 @@ function App() {
                   </h2>
                   <div className="space-y-6">
                     <div className="flex gap-6">
-                      <div className="text-5xl font-serif text-clay-400">30%</div>
+                      <div className="text-5xl font-serif text-clay-400">40%</div>
                       <p className="text-sm text-sand-100/60 leading-relaxed max-w-[34ch]">
-                        Direct revenue share from every credit viewed. Creators keep 30% of monetization on every view —
-                        no complex tiers, just honest harvest.
+                        Credit-based monthly revenue share across Google Ads, UKOshop Ads, and Paid Subscriptions.
+                        Studios, business accounts, and actors receive a 3:2 (UKO:Partner — 40% partner share) split
+                        settled on UKO&apos;s constant monthly payout date once monthly monetization targets are met.
                       </p>
                     </div>
                     <div className="grid grid-cols-2 gap-4 pt-4">

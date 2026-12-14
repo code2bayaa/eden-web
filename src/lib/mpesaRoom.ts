@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client'
-
+// import crypto from "crypto"
 /**
  * Per-payment M-PESA room on the UKO sockets relay - the scheme UKOshop uses. A random key goes to the API with the
  * STK push; the API signs it into the callback URL and the relay emits the callback only into
@@ -13,13 +13,27 @@ export function newSocketKey(): string {
 }
 
 /** Join the room and call onCallback with the stkCallback once it is relayed. Returns a function that leaves. */
-export function joinMpesaRoom(socketsUrl: string | undefined, merchantRequestId: string | undefined, key: string,
+export function joinMpesaRoom(socketsUrl: string | undefined, merchantRequestId: string | undefined, key: string, sig:string,
   onCallback: (data: any) => void): () => void {
   if (!socketsUrl || !merchantRequestId || !key) return () => {}
+  // const hookSig = (key:string) => crypto.createHmac("sha256", import.meta.env.VITE_SOCKET_ROOM_KEY).update(key).digest("hex")
   const socket = io(socketsUrl, { transports: ['websocket', 'polling'] })
-  socket.on('connect', () => socket.emit('user', `${merchantRequestId}$${key}`))
+  socket.on('connect', () => socket.emit('user', {
+    merchant: merchantRequestId,
+    key,
+    sig
+  }))
   socket.on('callback', ({ data }: { data?: any } = {}) => {
+    console.log(data,"callback data")
     if (data && data.MerchantRequestID === merchantRequestId) onCallback(data)
   })
+  socket.on('disconnect', (reason) => {
+    console.warn('Socket disconnected:', reason);
+    if (reason === 'io server disconnect') {
+      // The server actively disconnected, manual reconnection is needed
+      socket.connect();
+    }
+    // Other reasons (such as transport close) Socket.IO will automatically reconnect
+  });
   return () => { socket.disconnect() }
 }

@@ -1,29 +1,47 @@
 import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { toast, Toaster } from 'sonner'
 import { HomeLogo } from "./../../components/HomeLogo";
 import { MugShot } from "./../../components/MugShot";
+import { BusinessAnalyticsWorkspace } from "./../../components/BusinessAnalyticsWorkspace";
+import { VerificationWorkspace } from "./../../components/VerificationWorkspace";
+import { WithdrawCard, type Payout, type Withdrawal } from "./../../components/WithdrawCard";
+import { UploadProgressPanel } from "./../../components/UploadProgressTracker";
+import {
+  broadcastQueuedUploadJob,
+  buildOptimisticJob,
+  getDisplayUploadStatus,
+  useUploadJobsPoller,
+} from "./../../lib/uploadPolling";
+import { detectPayModeFromPhone } from "./../../lib/phoneCarrier";
 import {
   BadgeCheck,
+  BarChart3,
+  Building2,
   CheckCircle2,
   Circle,
-  Clapperboard,
+  Clock,
+  Download,
+  Edit3,
+  Eye,
   Film,
   LogOut,
   Mail,
   Megaphone,
   PlaySquare,
   Save,
-  Edit3,
   Send,
+  Sparkles,
+  Tag,
   Trash2,
   Upload,
   UserCircle,
   UsersRound,
+  Wallet,
 } from 'lucide-react'
 import { PersonAuthentication } from './signin'
-import { joinMpesaRoom, newSocketKey } from '../../lib/mpesaRoom'
 
 export const Route = createFileRoute('/person/dashboard')({
   beforeLoad: async () => {
@@ -38,18 +56,29 @@ export const Route = createFileRoute('/person/dashboard')({
   component: PersonDashboard,
 })
 
-type PersonSectionId = 'profile' | 'credits' | 'miniSeries' | 'casting' | 'messages'
+type PersonSectionId = 'profile' | 'miniSeries' | 'analytics' | 'studios' | 'credits' | 'casting' | 'messages'
 
-type PersonSection = {
+type RouteItem = {
+  id: string
+  label: string
+  description: string
+}
+
+type SectionConfig = {
   id: PersonSectionId
   label: string
   eyebrow: string
   icon: LucideIcon
-  description: string
+  routes: RouteItem[]
+  personOnly?: boolean
 }
 
 type Person = {
+  business_id?: number
+  users_id?: number
   person_id: number
+  is_person?: boolean
+  is_user?: boolean
   name?: string
   original_name?: string
   email?: string
@@ -64,8 +93,38 @@ type Person = {
   email_verified?: boolean
   telephone_verified?: boolean
   verification?: boolean
-  //backblaze key of the head shot, or a seeded tmdb path on rows we never touched
   profile_path?: string | null
+}
+
+type AllCounts = {
+  views: number
+  shorts: number
+  watch_parties: number
+  downloads: number
+  movie_downloads?: number
+  episode_downloads?: number
+  monthly_withdrawable_amount: number
+}
+
+type MonetizationStatus = {
+  month: string
+  eligible: boolean
+  counts?: AllCounts
+  monthlyIncome: number
+  monthlyPassiveIncome: number
+  monthlyActiveIncome: number
+  targets: {
+    views: { current: number; all?: number; required: number; met: boolean }
+    miniSeries: { current: number; all?: number; required: number; met: boolean }
+    watchParties: { current: number; all?: number; required: number; met: boolean }
+    downloads: {
+      all?: number
+      movies: { current: number; all?: number; required: number; met: boolean }
+      episodes: { current: number; all?: number; required: number; met: boolean }
+      met: boolean
+    }
+    verification: { email: boolean; phone: boolean; met: boolean }
+  }
 }
 
 type Credit = {
@@ -80,17 +139,47 @@ type Credit = {
   department?: any
 }
 
-type Reel = {
+type StudioMovie = {
   movie_id: number
   id: number
   type: string
+  eden: number
   title: string
+  poster_path?: string
+  release_date?: string
+  overview?: string
+  credited?: boolean
   character?: string
-  mini_series: { key: string; name?: string }[]
-  trailors: { key: string; name?: string }[]
 }
 
-type Studio = { eden: number; name: string }
+type Studio = {
+  eden: number
+  name: string
+  email?: string
+  phone?: string
+  is_attached?: boolean
+  is_worked_for?: boolean
+  relationship?: string
+  movies_count?: number
+  credited_count?: number
+  movies?: StudioMovie[]
+}
+
+type AttachableTitle = {
+  movies_id: number
+  media_id: number
+  type: string
+  eden: number
+  studio: string
+  title: string
+  release_date?: string
+}
+
+type GenreOption = {
+  id?: number | string
+  name: string
+  mode?: string
+}
 
 type CastingCall = {
   casting_id: number
@@ -115,12 +204,85 @@ type SentMessage = {
   message?: string
 }
 
-const sections: PersonSection[] = [
-  { id: 'profile', label: 'Profile', eyebrow: 'Your account', icon: UserCircle, description: 'Your details, verification and followers' },
-  { id: 'credits', label: 'Credits', eyebrow: 'Your work', icon: Film, description: 'Every film and episode you have been involved in' },
-  { id: 'miniSeries', label: 'Mini Series', eyebrow: 'Studio reels', icon: PlaySquare, description: 'Your reels, grouped by the studio that made them' },
-  { id: 'casting', label: 'Casting', eyebrow: 'Studios hiring', icon: Megaphone, description: 'Open roles, the ones matching your department first' },
-  { id: 'messages', label: 'Studios', eyebrow: 'Reach out', icon: Mail, description: 'Contact a studio and see what you have sent' },
+const PERSON_MONETIZATION_TARGETS = {
+  views: 7000,
+  shorts: 20,
+  watchParties: 4,
+  downloads: 30, // 10 movies + 20 TV episodes
+  movieDownloads: 10,
+  episodeDownloads: 20,
+}
+
+const initialSections: SectionConfig[] = [
+  {
+    id: 'profile',
+    label: 'Profile & Wallet',
+    eyebrow: 'Account & Earnings',
+    icon: Wallet,
+    routes: [
+      { id: 'profile', label: 'Profile', description: 'Your Business and Actor details and headshot' },
+      { id: 'withdraw', label: 'Withdraw', description: 'Active wallet balance and M-PESA B2C withdrawals' },
+      { id: 'monetization', label: 'Monetization', description: 'Monthly qualification rules, actual counts and required targets' },
+      { id: 'verification', label: 'Verification', description: 'Verify your email address and telephone number' },
+    ],
+  },
+  {
+    id: 'miniSeries',
+    label: 'Shorts',
+    eyebrow: 'AI & Video Clips',
+    icon: PlaySquare,
+    routes: [
+      { id: 'upload', label: 'Upload', description: 'Upload AI video or clip shorts (6 minutes max)' },
+      { id: 'library', label: 'Library', description: 'View, edit and manage shorts you have uploaded' },
+    ],
+  },
+  {
+    id: 'analytics',
+    label: 'Analytics',
+    eyebrow: 'Business Metrics',
+    icon: BarChart3,
+    routes: [
+      { id: 'overview', label: 'Analytics', description: 'Track views, shorts, started watch parties and offline mobile downloads' },
+    ],
+  },
+  {
+    id: 'studios',
+    label: 'Studios & Movies',
+    eyebrow: 'Attached & Worked For',
+    icon: Building2,
+    personOnly: true,
+    routes: [
+      { id: 'list', label: 'Studios & Movies', description: 'Studios you are attached to or have worked for, and movies belonging to each studio' },
+    ],
+  },
+  {
+    id: 'credits',
+    label: 'Credits',
+    eyebrow: 'Your Filmography',
+    icon: Film,
+    personOnly: true,
+    routes: [
+      { id: 'list', label: 'Filmography', description: 'Every film and episode you have been credited in' },
+    ],
+  },
+  {
+    id: 'casting',
+    label: 'Casting',
+    eyebrow: 'Studios hiring',
+    icon: Megaphone,
+    routes: [
+      { id: 'calls', label: 'Casting calls', description: 'Open roles, the ones matching your department first' },
+    ],
+  },
+  {
+    id: 'messages',
+    label: 'Messages',
+    eyebrow: 'Reach out',
+    icon: Mail,
+    routes: [
+      { id: 'inbox', label: 'Messages', description: 'Contact a studio and see what you have sent' },
+    ],
+  },
 ]
 
 const inputClass =
@@ -135,12 +297,26 @@ const textareaClass =
 const endpoint = (dev: string, live: string) =>
   import.meta.env.VITE_ENVIRONMENT === 'development' ? dev : live
 
+const PERSON_WITHDRAW_URL = endpoint(
+  import.meta.env.VITE_PERSON_WITHDRAW || 'http://localhost:5005/person/withdraw',
+  import.meta.env.VITE_PERSON_WITHDRAW_LIVE || 'https://entry.uko-app.co.ke/person/withdraw',
+)
+
+const ATTACHABLE_TITLES_URL = endpoint(
+  import.meta.env.VITE_PERSON_ATTACHABLE_TITLES || 'http://localhost:5005/person/attachable-titles',
+  import.meta.env.VITE_PERSON_ATTACHABLE_TITLES_LIVE || 'https://entry.uko-app.co.ke/person/attachable-titles',
+)
+
+const PERSON_GENRE_URL = endpoint(
+  import.meta.env.VITE_PERSON_GENRE || import.meta.env.VITE_GENRE || 'http://localhost:5005/person/genre',
+  import.meta.env.VITE_PERSON_GENRE_LIVE || import.meta.env.VITE_GENRE_LIVE || 'https://entry.uko-app.co.ke/person/genre',
+)
+
 const jsonHeaders = {
   'Content-Type': 'application/json',
   'x-api-key': import.meta.env.VITE_API_KEY,
 }
 
-//every call on this dashboard is cookie-authenticated against the person_token session
 async function personFetch(url: string, init?: RequestInit) {
   const res = await fetch(url, {
     credentials: 'include',
@@ -150,12 +326,67 @@ async function personFetch(url: string, init?: RequestInit) {
   return res.json()
 }
 
+function formatSeconds(sec?: number): string {
+  const s = Math.max(0, Math.round(Number(sec || 0)))
+  const m = Math.floor(s / 60)
+  const r = s % 60
+  return `${m}:${String(r).padStart(2, '0')}`
+}
+
+function SectionTabs({
+  section,
+  activeRoute,
+  onRouteChange,
+}: {
+  section: SectionConfig
+  activeRoute: string
+  onRouteChange: Dispatch<SetStateAction<string>>
+}) {
+  return (
+    <section className="overflow-x-auto rounded-lg border border-white/10 bg-white/[0.035] p-2">
+      <div className="flex min-w-max gap-2">
+        {section.routes.map((route) => {
+          const isActive = route.id === activeRoute
+          return (
+            <button
+              key={route.id}
+              type="button"
+              onClick={() => onRouteChange(route.id)}
+              className={`rounded-md px-3 py-2 text-left transition ${
+                isActive ? 'bg-white text-[#111317]' : 'text-sand-100/65 hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <span className="block text-sm font-bold">{route.label}</span>
+              <span className={`block text-[11px] ${isActive ? 'text-[#111317]/60' : 'text-sand-100/38'}`}>
+                {route.description}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
 function PersonDashboard() {
+  const [sections] = useState<SectionConfig[]>(initialSections)
   const [activeSection, setActiveSection] = useState<PersonSectionId>('profile')
+  const [activeRoute, setActiveRoute] = useState<string>('profile')
   const [person, setPerson] = useState<Person | null>(null)
-  const [followers, setFollowers] = useState<number>(0)
-  const [credits, setCredits] = useState<number>(0)
-  const [studios, setStudios] = useState<number>(0)
+  const [allViews, setAllViews] = useState<number>(0)
+  const [allShorts, setAllShorts] = useState<number>(0)
+  const [allWatchParties, setAllWatchParties] = useState<number>(0)
+  const [allDownloads, setAllDownloads] = useState<number>(0)
+  const [balance, setBalance] = useState<number>(0)
+  const [passiveBalance, setPassiveBalance] = useState<number>(0)
+  const [monetization, setMonetization] = useState<MonetizationStatus | null>(null)
+  const [payout, setPayout] = useState<Payout>({
+    phone: '',
+    min: 100,
+    withdrawals: [],
+    monetized: false,
+    verified: false,
+  })
   const navigate = useNavigate()
 
   const loadProfile = async () => {
@@ -167,9 +398,22 @@ function PersonDashboard() {
 
       if (status) {
         setPerson(data.person)
-        setFollowers(data.followers)
-        setCredits(data.credits)
-        setStudios(data.studios)
+        const c: Partial<AllCounts> = data.counts || data.monetization?.counts || {}
+        setAllViews(Number(data.views ?? c.views ?? data.monetization?.targets?.views?.all ?? 0))
+        setAllShorts(Number(data.shorts ?? c.shorts ?? data.monetization?.targets?.miniSeries?.all ?? 0))
+        setAllWatchParties(Number(data.watch_parties ?? c.watch_parties ?? data.monetization?.targets?.watchParties?.all ?? 0))
+        setAllDownloads(Number(data.downloads ?? c.downloads ?? data.monetization?.targets?.downloads?.all ?? 0))
+        setBalance(Number(data.balance || 0))
+        setPassiveBalance(Number(data.passive_balance || 0))
+        setMonetization(data.monetization || null)
+        setPayout({
+          phone: data.payout_phone || data.person?.telephone || '',
+          mode: data.payout_mode || detectPayModeFromPhone(data.payout_phone || data.person?.telephone),
+          min: Number(data.min_withdrawal || 100),
+          withdrawals: (data.withdrawals || []) as Withdrawal[],
+          monetized: Boolean(data.monetization?.eligible),
+          verified: Boolean(data.person?.verification),
+        })
       }
     } catch (error) {
       console.log(error, 'error')
@@ -179,6 +423,19 @@ function PersonDashboard() {
   useEffect(() => {
     loadProfile()
   }, [])
+
+  const businessUploads = useUploadJobsPoller({
+    mode: 'business',
+    onJobCompleted: (job) => {
+      toast.success(
+        job.entity_type === 'business_profile_image' ? 'Head shot uploaded' : 'Short uploaded',
+      )
+      loadProfile()
+    },
+    onJobFailed: (job) => {
+      toast.error(job.error || 'Background upload failed')
+    },
+  })
 
   const signOut = async () => {
     try {
@@ -192,16 +449,34 @@ function PersonDashboard() {
     navigate({ to: '/person/signin' })
   }
 
-  const current = useMemo(
-    () => sections.find((section) => section.id === activeSection) ?? sections[0],
-    [activeSection],
+  const isPerson = Boolean(person?.is_person || (person?.person_id && person.person_id > 0))
+
+  const visibleSections = useMemo(
+    () => sections.filter((s) => !s.personOnly || isPerson),
+    [sections, isPerson],
   )
+
+  const currentSection = useMemo(
+    () => visibleSections.find((section) => section.id === activeSection) ?? visibleSections[0],
+    [activeSection, visibleSections],
+  )
+
+  const currentRoute = useMemo(
+    () => currentSection.routes.find((route) => route.id === activeRoute) ?? currentSection.routes[0],
+    [currentSection, activeRoute],
+  )
+
+  function selectSection(sectionId: PersonSectionId) {
+    const nextSection = visibleSections.find((section) => section.id === sectionId) ?? visibleSections[0]
+    setActiveSection(nextSection.id)
+    setActiveRoute(nextSection.routes[0].id)
+  }
 
   return (
     <div className="min-h-screen bg-[#0b0d10] text-sand-100">
       <div className="grain-overlay" aria-hidden />
       <div className="flex min-h-screen flex-col lg:flex-row">
-        <aside className="border-b border-white/10 bg-[#111317] px-4 py-4 lg:sticky lg:top-0 lg:h-screen lg:w-72 lg:border-b-0 lg:border-r">
+        <aside className="border-b border-white/10 bg-[#111317] px-4 py-4 lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-72 lg:shrink-0 lg:flex-col lg:border-b-0 lg:border-r">
           <HomeLogo layout="inline" tone="studio" className="mb-3" />
 
           <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-white/[0.04] p-3">
@@ -210,22 +485,28 @@ function PersonDashboard() {
             </span>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-white">
-                {person?.name || person?.original_name || 'EDEN PERSON'}
+                {person?.name || person?.original_name || 'EDEN BUSINESS'}
               </p>
-              <p className="truncate text-xs text-sand-100/45">Cast &amp; crew</p>
+              <p className="truncate text-xs text-sand-100/45">
+                {isPerson && person?.is_user
+                  ? 'Actor & Business Account'
+                  : isPerson
+                    ? 'Actor / Cast & Crew'
+                    : 'Business Account'}
+              </p>
             </div>
           </div>
 
-          <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-1">
-            {sections.map((section) => {
+          <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:min-h-0 lg:flex-1 lg:auto-rows-min lg:grid-cols-1 lg:overflow-y-auto lg:pb-4">
+            {visibleSections.map((section) => {
               const Icon = section.icon
-              const isActive = section.id === activeSection
+              const isActive = section.id === currentSection.id
 
               return (
                 <button
                   key={section.id}
                   type="button"
-                  onClick={() => setActiveSection(section.id)}
+                  onClick={() => selectSection(section.id)}
                   className={`flex min-h-14 items-center gap-3 rounded-md border px-3 py-2 text-left transition ${
                     isActive
                       ? 'border-clay-400/45 bg-clay-500/15 text-white'
@@ -256,35 +537,89 @@ function PersonDashboard() {
           <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0b0d10]/90 backdrop-blur-xl">
             <div className="flex flex-col gap-4 px-4 py-4 lg:flex-row lg:items-center lg:justify-between lg:px-6">
               <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-clay-400">{current.eyebrow}</p>
+                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-clay-400">
+                  {currentSection.eyebrow}
+                </p>
                 <h1 className="mt-1 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-                  {current.label} Person Dashboard
+                  {currentSection.label} — Business &amp; Person
                 </h1>
-                <p className="mt-1 max-w-3xl text-sm text-sand-100/55">{current.description}</p>
+                <p className="mt-1 max-w-3xl text-sm text-sand-100/55">{currentRoute.description}</p>
               </div>
 
-              {person?.verification ? (
-                <span className="inline-flex h-9 w-fit items-center gap-2 rounded-md border border-teal-300/25 bg-teal-300/10 px-3 text-sm text-teal-200">
-                  <BadgeCheck className="size-4" />
-                  Verified
-                </span>
-              ) : (
-                <span className="inline-flex h-9 w-fit items-center gap-2 rounded-md border border-white/10 px-3 text-sm text-sand-100/45">
-                  <Circle className="size-4" />
-                  Not verified
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {monetization?.eligible ? (
+                  <span className="inline-flex h-9 items-center gap-2 rounded-md border border-teal-300/25 bg-teal-300/10 px-3 text-xs font-semibold text-teal-200">
+                    <Sparkles className="size-4" />
+                    Monthly Monetized
+                  </span>
+                ) : (
+                  <span className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 px-3 text-xs text-sand-100/55">
+                    <Clock className="size-4" />
+                    Passive Earnings Mode
+                  </span>
+                )}
+
+                {person?.verification ? (
+                  <span className="inline-flex h-9 w-fit items-center gap-2 rounded-md border border-teal-300/25 bg-teal-300/10 px-3 text-sm text-teal-200">
+                    <BadgeCheck className="size-4" />
+                    Verified
+                  </span>
+                ) : (
+                  <span className="inline-flex h-9 w-fit items-center gap-2 rounded-md border border-white/10 px-3 text-sm text-sand-100/45">
+                    <Circle className="size-4" />
+                    Not verified
+                  </span>
+                )}
+              </div>
             </div>
           </header>
 
           <div className="space-y-5 px-4 py-5 lg:px-6">
-            <PersonMetrics followers={followers} credits={credits} studios={studios} />
+            <PersonMetrics
+              views={allViews}
+              shorts={allShorts}
+              watchParties={allWatchParties}
+              downloads={allDownloads}
+            />
 
-            {activeSection === 'profile' && <ProfilePanel person={person} onSaved={loadProfile} />}
-            {activeSection === 'credits' && <CreditsPanel />}
-            {activeSection === 'miniSeries' && <MiniSeriesPanel />}
-            {activeSection === 'casting' && <CastingPanel />}
-            {activeSection === 'messages' && <MessagesPanel />}
+            <SectionTabs
+              section={currentSection}
+              activeRoute={currentRoute.id}
+              onRouteChange={setActiveRoute}
+            />
+
+            <UploadProgressPanel
+              jobs={businessUploads.jobs}
+              title="Business Media Upload Progress"
+              onDismiss={businessUploads.dismissJob}
+            />
+
+            {currentSection.id === 'profile' && (
+              <ProfileWorkspace
+                routeId={currentRoute.id}
+                person={person}
+                balance={balance}
+                setBalance={setBalance}
+                passiveBalance={passiveBalance}
+                monetization={monetization}
+                payout={payout}
+                setPayout={setPayout}
+                onSaved={loadProfile}
+              />
+            )}
+            {currentSection.id === 'miniSeries' && (
+              <ShortsWorkspace
+                routeId={currentRoute.id}
+                onRouteChange={setActiveRoute}
+                isPerson={isPerson}
+                onChanged={loadProfile}
+              />
+            )}
+            {currentSection.id === 'analytics' && <BusinessAnalyticsWorkspace />}
+            {currentSection.id === 'studios' && <StudiosWorkedForPanel />}
+            {currentSection.id === 'credits' && <CreditsPanel />}
+            {currentSection.id === 'casting' && <CastingPanel />}
+            {currentSection.id === 'messages' && <MessagesPanel />}
           </div>
         </main>
       </div>
@@ -293,15 +628,60 @@ function PersonDashboard() {
   )
 }
 
-function PersonMetrics({ followers, credits, studios }: { followers: number; credits: number; studios: number }) {
+/* ================================================================== */
+/* UPDATE 1: PersonMetrics                                            */
+/* - all views (count)                                                */
+/* - all shorts (count)                                               */
+/* - all watch parties (count)                                        */
+/* - all downloads (count)                                            */
+/* ================================================================== */
+function PersonMetrics({
+  views,
+  shorts,
+  watchParties,
+  downloads,
+}: {
+  views: number
+  shorts: number
+  watchParties: number
+  downloads: number
+}) {
+  const share = (value: number, target: number) =>
+    target > 0 ? Math.min(100, Math.ceil((value / target) * 100)) : 0
+
   const metrics = [
-    { label: 'Followers', value: followers, icon: UsersRound },
-    { label: 'Credits', value: credits, icon: Clapperboard },
-    { label: 'Studios worked with', value: studios, icon: Film },
+    {
+      label: 'All views',
+      value: views.toLocaleString(),
+      target: `${PERSON_MONETIZATION_TARGETS.views.toLocaleString()} monthly required`,
+      progress: share(views, PERSON_MONETIZATION_TARGETS.views),
+      icon: Eye,
+    },
+    {
+      label: 'All shorts',
+      value: shorts.toLocaleString(),
+      target: `${PERSON_MONETIZATION_TARGETS.shorts} monthly required`,
+      progress: share(shorts, PERSON_MONETIZATION_TARGETS.shorts),
+      icon: PlaySquare,
+    },
+    {
+      label: 'All watch parties',
+      value: watchParties.toLocaleString(),
+      target: `${PERSON_MONETIZATION_TARGETS.watchParties} monthly required`,
+      progress: share(watchParties, PERSON_MONETIZATION_TARGETS.watchParties),
+      icon: UsersRound,
+    },
+    {
+      label: 'All downloads',
+      value: downloads.toLocaleString(),
+      target: `${PERSON_MONETIZATION_TARGETS.movieDownloads} movies & ${PERSON_MONETIZATION_TARGETS.episodeDownloads} episodes required`,
+      progress: share(downloads, PERSON_MONETIZATION_TARGETS.downloads),
+      icon: Download,
+    },
   ]
 
   return (
-    <section className="grid gap-3 sm:grid-cols-3">
+    <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {metrics.map((metric, index) => {
         const Icon = metric.icon
         return (
@@ -315,6 +695,10 @@ function PersonMetrics({ followers, credits, studios }: { followers: number; cre
                 <Icon className="size-4" />
               </span>
             </div>
+            <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/10">
+              <div className="h-full rounded-full bg-teal-300" style={{ width: `${metric.progress}%` }} />
+            </div>
+            <p className="mt-2 text-xs text-sand-100/42">{metric.target}</p>
           </article>
         )
       })}
@@ -322,9 +706,35 @@ function PersonMetrics({ followers, credits, studios }: { followers: number; cre
   )
 }
 
-//Item 9: the person edits their own profile and finishes their own verification. The e-mail half
-//is already proven by signing in, so only the M-PESA half is offered here.
-function ProfilePanel({ person, onSaved }: { person: Person | null; onSaved: () => void }) {
+/* ================================================================== */
+/* UPDATE 2 (i): Profile & Wallet Workspace                           */
+/* Sub-sections:                                                      */
+/*   - profile                                                        */
+/*   - withdraw                                                       */
+/*   - monetization (shows required count beside actual count)        */
+/*   - verification                                                   */
+/* ================================================================== */
+function ProfileWorkspace({
+  routeId,
+  person,
+  balance,
+  setBalance,
+  passiveBalance,
+  monetization,
+  payout,
+  setPayout,
+  onSaved,
+}: {
+  routeId: string
+  person: Person | null
+  balance: number
+  setBalance: React.Dispatch<React.SetStateAction<number>>
+  passiveBalance: number
+  monetization: MonetizationStatus | null
+  payout: Payout
+  setPayout: React.Dispatch<React.SetStateAction<Payout>>
+  onSaved: () => void
+}) {
   const [form, setForm] = useState({
     name: '',
     original_name: '',
@@ -336,7 +746,6 @@ function ProfilePanel({ person, onSaved }: { person: Person | null; onSaved: () 
     biography: '',
   })
   const [saving, setSaving] = useState(false)
-  const [code, setCode] = useState('')
 
   useEffect(() => {
     if (!person) return
@@ -361,7 +770,6 @@ function ProfilePanel({ person, onSaved }: { person: Person | null; onSaved: () 
           method: 'POST',
           body: JSON.stringify({
             ...form,
-            //a comma separated list is what casting calls are matched against
             skills: form.skills
               .split(',')
               .map((skill) => skill.trim())
@@ -384,188 +792,383 @@ function ProfilePanel({ person, onSaved }: { person: Person | null; onSaved: () 
     }
   }
 
-  const startTelephoneVerification = async () => {
-    try {
-      const socketKey = newSocketKey()
-      const { status, message, merchant, sockets_url } = await personFetch(
-        endpoint(import.meta.env.VITE_PERSON_VERIFY_TELEPHONE, import.meta.env.VITE_PERSON_VERIFY_TELEPHONE_LIVE),
-        { method: 'POST', body: JSON.stringify({ socket_key: socketKey }) },
-      )
-      status ? toast.success(message) : toast.error(message)
-      if (status) {
-        //confirm as soon as the signed callback arrives - the API checks the payment with Safaricom itself
-        const leave = joinMpesaRoom(sockets_url, merchant, socketKey, (data) => {
-          leave()
-          if (data.ResultCode !== 0) return toast.error('M-PESA payment cancelled')
-          confirmTelephoneVerification()
-        })
-      }
-    } catch (error) {
-      console.log(error, 'error')
-      toast.error('Could not start telephone verification')
-    }
+  if (routeId === 'verification') {
+    return <VerificationWorkspace />
   }
 
-  const confirmTelephoneVerification = async () => {
-    try {
-      const { status, message } = await personFetch(
-        endpoint(
-          import.meta.env.VITE_PERSON_VERIFY_TELEPHONE_CONFIRM,
-          import.meta.env.VITE_PERSON_VERIFY_TELEPHONE_CONFIRM_LIVE,
-        ),
-        { method: 'POST', body: JSON.stringify({ code }) },
-      )
+  if (routeId === 'withdraw') {
+    return (
+      <section className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+        <WithdrawCard
+          total={balance}
+          wallet={monetization?.monthlyIncome ?? passiveBalance}
+          verified={Boolean(person?.verification)}
+          setTotal={setBalance}
+          payout={payout}
+          setPayout={setPayout}
+          withdrawUrl={PERSON_WITHDRAW_URL}
+        />
 
-      if (status) {
-        toast.success(message)
-        setCode('')
-        onSaved()
-        return
-      }
-      toast.error(message)
-    } catch (error) {
-      console.log(error, 'error')
-      toast.error('Could not confirm the code')
-    }
-  }
-
-  return (
-    <section className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
-      <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
-        <div className="flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-md border border-clay-300/25 bg-clay-500/15 text-clay-200">
-            <UserCircle className="size-5" />
-          </span>
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Person profile</p>
-            <h2 className="text-lg font-semibold text-white">Edit your details</h2>
-          </div>
-        </div>
-
-        <MugShot profilePath={person?.profile_path} onSaved={onSaved} />
-
-        <div className="mt-5 grid gap-4 md:grid-cols-2">
-          <Field label="Nick name" value={form.name} onChange={(value) => setForm((p) => ({ ...p, name: value }))} />
-          <Field
-            label="Full name"
-            value={form.original_name}
-            onChange={(value) => setForm((p) => ({ ...p, original_name: value }))}
-          />
-          <Field
-            label="Telephone"
-            value={form.telephone}
-            placeholder="254712345678"
-            onChange={(value) => setForm((p) => ({ ...p, telephone: value }))}
-          />
-          <Field
-            label="Place of birth"
-            value={form.place_of_birth}
-            onChange={(value) => setForm((p) => ({ ...p, place_of_birth: value }))}
-          />
-          <Field
-            label="Birth date"
-            type="date"
-            value={form.birth_date}
-            onChange={(value) => setForm((p) => ({ ...p, birth_date: value }))}
-          />
-          <Field label="Gender" value={form.gender} onChange={(value) => setForm((p) => ({ ...p, gender: value }))} />
-
-          <label className="grid gap-2 md:col-span-2">
-            <span className="text-sm font-medium text-sand-100/70">Skills</span>
-            <input
-              className={inputClass}
-              placeholder="Stunt driving, Swahili dialogue, Horse riding"
-              value={form.skills}
-              onChange={(e) => setForm((p) => ({ ...p, skills: e.target.value }))}
-            />
-            <span className="text-xs text-sand-100/38">
-              Separate with commas. Casting calls matching these sort to the top of your Casting tab.
+        <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-md border border-teal-300/20 bg-teal-300/10 text-teal-200">
+              <Wallet className="size-5" />
             </span>
-          </label>
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Wallet Summary</p>
+              <h2 className="text-lg font-semibold text-white">Business &amp; Person Earnings</h2>
+            </div>
+          </div>
 
-          <label className="grid gap-2 md:col-span-2">
-            <span className="text-sm font-medium text-sand-100/70">Biography</span>
-            <textarea
-              rows={5}
-              className={textareaClass}
-              value={form.biography}
-              onChange={(e) => setForm((p) => ({ ...p, biography: e.target.value }))}
+          <div className="mt-5 grid gap-3">
+            <div className="flex items-center justify-between rounded-md border border-white/10 bg-[#111317] px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-white">Active Wallet (Withdrawable Now)</p>
+                <p className="text-xs text-sand-100/45">
+                  Status: active — ready for {payout.mode === 'airtel' ? 'Airtel Money' : 'M-PESA (Safaricom)'} withdrawal
+                </p>
+              </div>
+              <p className="text-lg font-semibold text-teal-200">KES {balance.toFixed(2)}</p>
+            </div>
+
+            <div className="flex items-center justify-between rounded-md border border-white/10 bg-[#111317] px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-white">Monthly Withdrawable Amount</p>
+                <p className="text-xs text-sand-100/45">Current month accrued earnings ({monetization?.month || 'This Month'})</p>
+              </div>
+              <p className="text-lg font-semibold text-white">
+                KES {(monetization?.monthlyIncome ?? passiveBalance).toFixed(2)}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between rounded-md border border-white/10 bg-[#111317] px-4 py-3">
+              <div>
+                <p className="text-sm font-medium text-white">Passive Wallet Balance</p>
+                <p className="text-xs text-sand-100/45">Moves to active once monthly monetization targets are met</p>
+              </div>
+              <p className="text-lg font-semibold text-sand-100/80">KES {passiveBalance.toFixed(2)}</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
+  if (routeId === 'monetization') {
+    const t = monetization?.targets
+    const viewsCurrent = t?.views.current ?? 0
+    const viewsRequired = t?.views.required ?? PERSON_MONETIZATION_TARGETS.views
+    const shortsCurrent = t?.miniSeries.current ?? 0
+    const shortsRequired = t?.miniSeries.required ?? PERSON_MONETIZATION_TARGETS.shorts
+    const wpCurrent = t?.watchParties.current ?? 0
+    const wpRequired = t?.watchParties.required ?? PERSON_MONETIZATION_TARGETS.watchParties
+    const movieDlCurrent = t?.downloads.movies.current ?? 0
+    const movieDlRequired = t?.downloads.movies.required ?? PERSON_MONETIZATION_TARGETS.movieDownloads
+    const epDlCurrent = t?.downloads.episodes.current ?? 0
+    const epDlRequired = t?.downloads.episodes.required ?? PERSON_MONETIZATION_TARGETS.episodeDownloads
+    const verifiedCount = (t?.verification.email ? 1 : 0) + (t?.verification.phone ? 1 : 0)
+
+    return (
+      <section className="grid gap-4">
+        <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="grid size-10 place-items-center rounded-md border border-clay-300/25 bg-clay-500/15 text-clay-200">
+                <CheckCircle2 className="size-5" />
+              </span>
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">
+                  Qualification ({monetization?.month || 'Current Month'})
+                </p>
+                <h2 className="text-lg font-semibold text-white">Monthly Monetization Status</h2>
+              </div>
+            </div>
+            <span
+              className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${
+                monetization?.eligible
+                  ? 'border-teal-300/30 bg-teal-300/10 text-teal-200'
+                  : 'border-white/10 bg-white/[0.04] text-sand-100/60'
+              }`}
+            >
+              {monetization?.eligible ? 'Monetized (Active)' : 'Passive Mode'}
+            </span>
+          </div>
+
+          <div className="mt-5 space-y-3">
+            <MonetizationParameterRow
+              label="Monthly views"
+              actual={`${viewsCurrent.toLocaleString()} views`}
+              required={`${viewsRequired.toLocaleString()} required`}
+              complete={Boolean(t?.views.met)}
             />
-          </label>
+            <MonetizationParameterRow
+              label="Monthly mini series (shorts)"
+              actual={`${shortsCurrent.toLocaleString()} shorts`}
+              required={`${shortsRequired.toLocaleString()} required`}
+              complete={Boolean(t?.miniSeries.met)}
+            />
+            <MonetizationParameterRow
+              label="Monthly started watch parties"
+              actual={`${wpCurrent.toLocaleString()} watch parties`}
+              required={`${wpRequired.toLocaleString()} required`}
+              complete={Boolean(t?.watchParties.met)}
+            />
+            <MonetizationParameterRow
+              label="Monthly offline mobile downloads (Movies)"
+              actual={`${movieDlCurrent.toLocaleString()} movies`}
+              required={`${movieDlRequired.toLocaleString()} required`}
+              complete={Boolean(t?.downloads.movies.met)}
+            />
+            <MonetizationParameterRow
+              label="Monthly offline mobile downloads (TV Episodes)"
+              actual={`${epDlCurrent.toLocaleString()} episodes`}
+              required={`${epDlRequired.toLocaleString()} required`}
+              complete={Boolean(t?.downloads.episodes.met)}
+            />
+            <MonetizationParameterRow
+              label="Verified email & phone number"
+              actual={`${verifiedCount} verified (Email: ${t?.verification.email ? 'Yes' : 'No'}, Phone: ${t?.verification.phone ? 'Yes' : 'No'})`}
+              required="2 required (Email & Phone)"
+              complete={Boolean(t?.verification.met)}
+            />
+          </div>
+
+          <p className="mt-4 text-xs text-sand-100/45">
+            {monetization?.eligible
+              ? 'All monthly monetization requirements are met. Your monthly earnings are marked active and can be withdrawn anytime via M-PESA.'
+              : 'When all monthly requirements above are met, passive monthly earnings automatically move to active and can be withdrawn via M-PESA.'}
+          </p>
         </div>
+      </section>
+    )
+  }
 
-        <button
-          type="button"
-          disabled={saving}
-          onClick={save}
-          className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-md bg-clay-500 px-4 text-sm font-bold text-white transition hover:bg-clay-400 disabled:opacity-50"
-        >
-          <Save className="size-4" />
-          {saving ? 'Saving...' : 'Save profile'}
-        </button>
-
-        <p className="mt-3 text-xs text-sand-100/38">
-          Your email and national ID belong to the studio that registered you. Ask them to change those.
-        </p>
+  // Default sub-route: 'profile'
+  return (
+    <section className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 place-items-center rounded-md border border-clay-300/25 bg-clay-500/15 text-clay-200">
+          <UserCircle className="size-5" />
+        </span>
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Business &amp; Person Profile</p>
+          <h2 className="text-lg font-semibold text-white">Edit your details</h2>
+        </div>
       </div>
 
-      <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
-        <div className="flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-md border border-teal-300/20 bg-teal-300/10 text-teal-200">
-            <BadgeCheck className="size-5" />
-          </span>
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Verification</p>
-            <h2 className="text-lg font-semibold text-white">Account status</h2>
-          </div>
-        </div>
+      <MugShot profilePath={person?.profile_path} onSaved={onSaved} />
 
-        <div className="mt-5 space-y-3">
-          <StatusRow label="Email verified" complete={Boolean(person?.email_verified)} value={person?.email || ''} />
-          <StatusRow
-            label="Telephone verified"
-            complete={Boolean(person?.telephone_verified)}
-            value={person?.telephone || ''}
+      <div className="mt-5 grid gap-4 md:grid-cols-2">
+        <Field label="Display / Business name" value={form.name} onChange={(value) => setForm((p) => ({ ...p, name: value }))} />
+        <Field
+          label="Full name"
+          value={form.original_name}
+          onChange={(value) => setForm((p) => ({ ...p, original_name: value }))}
+        />
+        <Field
+          label="Telephone"
+          value={form.telephone}
+          placeholder="254712345678"
+          onChange={(value) => setForm((p) => ({ ...p, telephone: value }))}
+        />
+        <Field
+          label="Place of birth / Location"
+          value={form.place_of_birth}
+          onChange={(value) => setForm((p) => ({ ...p, place_of_birth: value }))}
+        />
+        <Field
+          label="Birth date"
+          type="date"
+          value={form.birth_date}
+          onChange={(value) => setForm((p) => ({ ...p, birth_date: value }))}
+        />
+        <Field label="Gender" value={form.gender} onChange={(value) => setForm((p) => ({ ...p, gender: value }))} />
+
+        <label className="grid gap-2 md:col-span-2">
+          <span className="text-sm font-medium text-sand-100/70">Skills</span>
+          <input
+            className={inputClass}
+            placeholder="Stunt driving, Swahili dialogue, Video editing"
+            value={form.skills}
+            onChange={(e) => setForm((p) => ({ ...p, skills: e.target.value }))}
           />
-          <StatusRow label="Account verified" complete={Boolean(person?.verification)} value={person?.verification ? 'done' : 'pending'} />
-        </div>
+        </label>
 
-        {person?.telephone_verified ? null : (
-          <div className="mt-5 space-y-3 rounded-md border border-white/10 bg-[#111317] p-4">
-            <p className="text-sm font-medium text-white">Verify your telephone</p>
-            <p className="text-xs text-sand-100/42">
-              We send an M-PESA prompt to {person?.telephone || 'your number'}. Approve it on your phone - we
-              confirm the payment with M-PESA and verify the number. If it does not update, press Confirm.
-            </p>
-            <button
-              type="button"
-              onClick={startTelephoneVerification}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-white/10 px-3 text-sm text-white transition hover:bg-white/[0.06]"
-            >
-              Send M-PESA prompt
-            </button>
-            <button
-              type="button"
-              onClick={confirmTelephoneVerification}
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-clay-500 px-3 text-sm font-bold text-white transition hover:bg-clay-400"
-            >
-              Confirm payment
-            </button>
-          </div>
-        )}
+        <label className="grid gap-2 md:col-span-2">
+          <span className="text-sm font-medium text-sand-100/70">Biography / Business Bio</span>
+          <textarea
+            rows={4}
+            className={textareaClass}
+            value={form.biography}
+            onChange={(e) => setForm((p) => ({ ...p, biography: e.target.value }))}
+          />
+        </label>
       </div>
+
+      <button
+        type="button"
+        disabled={saving}
+        onClick={save}
+        className="mt-5 inline-flex h-10 items-center justify-center gap-2 rounded-md bg-clay-500 px-4 text-sm font-bold text-white transition hover:bg-clay-400 disabled:opacity-50"
+      >
+        <Save className="size-4" />
+        {saving ? 'Saving...' : 'Save profile'}
+      </button>
     </section>
   )
 }
 
-//Item 9: everything the person has been credited in, whatever studio made it.
+function MonetizationParameterRow({
+  label,
+  actual,
+  required,
+  complete,
+}: {
+  label: string
+  actual: string
+  required: string
+  complete: boolean
+}) {
+  const Icon = complete ? CheckCircle2 : Circle
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/10 bg-[#111317] px-3.5 py-3">
+      <div className="flex items-center gap-3">
+        <Icon className={`size-4 shrink-0 ${complete ? 'text-teal-200' : 'text-sand-100/35'}`} />
+        <span className="text-sm font-medium text-white">{label}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-1 font-semibold text-white">
+          Actual: {actual}
+        </span>
+        <span className="rounded border border-teal-300/25 bg-teal-300/10 px-2 py-1 font-semibold text-teal-200">
+          Required: {required}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/* ================================================================== */
+/* STUDIOS ATTACHED TO & WORKED FOR + MOVIES UNDER EACH STUDIO        */
+/* (No database record IDs displayed)                                 */
+/* ================================================================== */
+function StudiosWorkedForPanel() {
+  const [studios, setStudios] = useState<Studio[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    ;(async () => {
+      setLoading(true)
+      try {
+        const { status, data } = await personFetch(
+          endpoint(import.meta.env.VITE_PERSON_STUDIOS, import.meta.env.VITE_PERSON_STUDIOS_LIVE),
+          { method: 'GET' },
+        )
+        if (status) setStudios(data || [])
+      } catch (e) {
+        console.log(e)
+      }
+      setLoading(false)
+    })()
+  }, [])
+
+  if (loading) {
+    return <EmptyPanel icon={Building2} title="Loading studios..." description="Checking studios attached to your profile and credits." />
+  }
+
+  if (studios.length === 0) {
+    return (
+      <EmptyPanel
+        icon={Building2}
+        title="No studios attached yet"
+        description="Once a studio registers your actor profile or credits you on a movie or TV series, the studio and its catalog will appear here."
+      />
+    )
+  }
+
+  return (
+    <section className="space-y-4">
+      {studios.map((studio, sIdx) => (
+        <article key={sIdx} className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+            <div className="flex items-center gap-3">
+              <span className="grid size-10 place-items-center rounded-md border border-teal-300/20 bg-teal-300/10 text-teal-200">
+                <Building2 className="size-5" />
+              </span>
+              <div>
+                <h2 className="text-lg font-semibold text-white">{studio.name}</h2>
+                <p className="text-xs text-sand-100/50">
+                  {studio.relationship || 'Studio'} · {studio.movies_count ?? studio.movies?.length ?? 0} total titles ·{' '}
+                  {studio.credited_count ?? 0} with your credit
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              {studio.is_attached && (
+                <span className="rounded-md border border-clay-300/30 bg-clay-500/15 px-2.5 py-1 text-xs font-semibold text-clay-200">
+                  Attached Studio
+                </span>
+              )}
+              {studio.is_worked_for && (
+                <span className="rounded-md border border-teal-300/30 bg-teal-300/10 px-2.5 py-1 text-xs font-semibold text-teal-200">
+                  Worked For
+                </span>
+              )}
+            </div>
+          </div>
+
+          {!studio.movies || studio.movies.length === 0 ? (
+            <p className="mt-4 text-xs text-sand-100/45">No movies or episodes uploaded under this studio yet.</p>
+          ) : (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {studio.movies.map((m, mIdx) => (
+                <div
+                  key={mIdx}
+                  className="flex flex-col justify-between rounded-md border border-white/10 bg-[#111317] p-3.5"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-semibold text-white">{m.title}</p>
+                      <span className="shrink-0 rounded border border-white/10 px-1.5 py-0.5 text-[10px] uppercase text-sand-100/55">
+                        {m.type}
+                      </span>
+                    </div>
+                    {m.release_date ? (
+                      <p className="mt-1 text-xs text-sand-100/45">{m.release_date}</p>
+                    ) : null}
+                    {m.overview ? (
+                      <p className="mt-2 line-clamp-2 text-xs text-sand-100/65">{m.overview}</p>
+                    ) : null}
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between border-t border-white/5 pt-2 text-[11px]">
+                    {m.credited ? (
+                      <span className="text-teal-200">
+                        Credited{m.character ? ` as ${m.character}` : ''}
+                      </span>
+                    ) : (
+                      <span className="text-sand-100/40">Studio catalog title</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+      ))}
+    </section>
+  )
+}
+
 function CreditsPanel() {
   const [credits, setCredits] = useState<Credit[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
 
   useEffect(() => {
-    (async () => {
+    ;(async () => {
       try {
         const { status, data, total } = await personFetch(
           endpoint(import.meta.env.VITE_PERSON_MEDIA_LIST, import.meta.env.VITE_PERSON_MEDIA_LIST_LIVE),
@@ -593,8 +1196,8 @@ function CreditsPanel() {
 
   return (
     <section className="grid gap-3">
-      {credits.map((credit) => (
-        <article key={`${credit.movie_id}-${credit.character}`} className="rounded-lg border border-white/10 bg-white/[0.035] p-4">
+      {credits.map((credit, idx) => (
+        <article key={idx} className="rounded-lg border border-white/10 bg-white/[0.035] p-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-sm font-semibold text-white">{credit.title}</p>
@@ -617,194 +1220,67 @@ function CreditsPanel() {
   )
 }
 
-//Item 8: pick a studio, then movie or episode, and the person's reels for it come back - the
-//studio is the album, each credit a track on it.
-function MiniSeriesPanel() {
-  const [studios, setStudios] = useState<Studio[]>([])
-  const [eden, setEden] = useState<string>('')
-  const [type, setType] = useState<string>('movie')
-  const [reels, setReels] = useState<Reel[]>([])
-  const [loading, setLoading] = useState(false)
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const { status, data } = await personFetch(
-          endpoint(import.meta.env.VITE_PERSON_STUDIOS, import.meta.env.VITE_PERSON_STUDIOS_LIVE),
-          { method: 'GET' },
-        )
-        if (status) {
-          setStudios(data)
-          if (data.length > 0) setEden(String(data[0].eden))
-        }
-      } catch (error) {
-        console.log(error, 'error')
-      }
-    })()
-  }, [])
-
-  useEffect(() => {
-    if (!eden) return
-    setLoading(true)
-    ;(async () => {
-      try {
-        const { status, data } = await personFetch(
-          endpoint(import.meta.env.VITE_PERSON_MINI_SERIES, import.meta.env.VITE_PERSON_MINI_SERIES_LIVE),
-          { method: 'POST', body: JSON.stringify({ eden, type }) },
-        )
-        setLoading(false)
-        if (status) setReels(data)
-      } catch (error) {
-        setLoading(false)
-        console.log(error, 'error')
-      }
-    })()
-  }, [eden, type])
-
-  //an upload can add a studio the person had no credit with, so the browser reloads after one
-  const reloadStudios = async () => {
-    try {
-      const { status, data } = await personFetch(
-        endpoint(import.meta.env.VITE_PERSON_STUDIOS, import.meta.env.VITE_PERSON_STUDIOS_LIVE),
-        { method: 'GET' },
-      )
-      if (status) setStudios(data)
-    } catch (error) {
-      console.log(error, 'error')
-    }
-  }
-
-  return (
-    <section className="grid gap-4">
-      {studios.length === 0 ? (
-        <EmptyPanel
-          icon={PlaySquare}
-          title="No credits yet"
-          description="Once a studio credits you on a title you can upload your own mini series for it, and browse that studio's reels here."
-        />
-      ) : (
-      <>
-      {/* one studio choice for the whole tab - it drives the upload form and the reels below */}
-      <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
-        <label className="grid gap-2 md:max-w-md">
-          <span className="text-sm font-medium text-sand-100/70">Studio</span>
-          <select className={inputClass} value={eden} onChange={(e) => setEden(e.target.value)}>
-            {studios.map((studio) => (
-              <option key={studio.eden} value={String(studio.eden)}>
-                {studio.name}
-              </option>
-            ))}
-          </select>
-          <span className="text-xs text-sand-100/38">
-            Studios you are credited with. Everything on this tab follows this choice.
-          </span>
-        </label>
-      </div>
-
-      <MiniSeriesUploadPanel eden={eden} onUploaded={reloadStudios} />
-
-      <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
-        <div className="flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-md border border-teal-300/20 bg-teal-300/10 text-teal-200">
-            <PlaySquare className="size-5" />
-          </span>
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Studio reels</p>
-            <h2 className="text-lg font-semibold text-white">Reels on your credits</h2>
-          </div>
-        </div>
-
-        <label className="mt-5 grid gap-2 md:max-w-md">
-          <span className="text-sm font-medium text-sand-100/70">Media</span>
-          <select className={inputClass} value={type} onChange={(e) => setType(e.target.value)}>
-            <option value="movie">Movie</option>
-            <option value="tv">TV</option>
-            <option value="season">Season</option>
-            <option value="episode">Episode</option>
-          </select>
-        </label>
-      </div>
-
-      {loading ? (
-        <EmptyPanel icon={PlaySquare} title="Loading reels" description="Collecting this studio's mini series." />
-      ) : reels.length === 0 ? (
-        <EmptyPanel
-          icon={PlaySquare}
-          title="Nothing for this pick"
-          description="No credit of that media type with this studio. Try another studio or media type."
-        />
-      ) : (
-        <div className="grid gap-3">
-          {reels.map((reel) => (
-            <article key={reel.movie_id} className="rounded-lg border border-white/10 bg-white/[0.035] p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white">{reel.title}</p>
-                  {reel.character ? <p className="mt-1 text-xs text-sand-100/45">as {reel.character}</p> : null}
-                </div>
-                <span className="rounded-md border border-white/10 px-2 py-1 text-[11px] uppercase tracking-[0.14em] text-sand-100/45">
-                  {reel.mini_series.length} mini series
-                </span>
-              </div>
-
-              {reel.mini_series.length === 0 && reel.trailors.length === 0 ? (
-                <p className="mt-3 text-xs text-sand-100/38">No reel uploaded for this title yet.</p>
-              ) : (
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {[...reel.mini_series, ...reel.trailors].map((video, index) => (
-                    <a
-                      key={`${video.key}-${index}`}
-                      href={`https://www.youtube.com/watch?v=${video.key}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center gap-3 rounded-md border border-white/10 bg-[#111317] px-3 py-2 text-sm text-sand-100/70 transition hover:bg-white/[0.06] hover:text-white"
-                    >
-                      <PlaySquare className="size-4 shrink-0 text-teal-200" />
-                      <span className="truncate">{video.name || video.key}</span>
-                    </a>
-                  ))}
-                </div>
-              )}
-            </article>
-          ))}
-        </div>
-      )}
-      </>
-      )}
-    </section>
-  )
-}
-
+/* ================================================================== */
+/* UPDATE 2 (ii): SHORTS WORKSPACE                                    */
+/* Sub-sections:                                                      */
+/*   - Upload                                                         */
+/*   - Library                                                        */
+/* - Removed Studio Reels (user only accesses reels they uploaded)    */
+/* - Genre input is a <select> populated from DB genre configurations */
+/* - No database record IDs (e.g. movies_id: 1202) displayed          */
+/* ================================================================== */
 type Contribution = {
   video_id: number
+  name?: string
+  genre?: string
+  description?: string
+  time?: number
+  short_type?: 'ai' | 'clip' | string
+  source?: string
+  movies_id?: number
   studio: string
   eden: number
   type: string
   title?: string
   date?: string
-  videos: { key: string; name?: string }[]
+  upload_id?: string | null
+  upload_status?: string | null
+  videos: { key: string; name?: string; genre?: string; description?: string; time?: number; short_type?: string }[]
 }
 
-type StudioCredit = {
-  movie_id: number
-  id: number
-  type: string
-  title: string
-  character?: string
-}
-
-//The person shoots their own reel about a title they worked on. Studio first, then the titles
-//they are credited on inside that studio - so a reel can only ever be filed against their own
-//work. Once filed it tallies toward that studio's mini series gate.
-function MiniSeriesUploadPanel({ eden, onUploaded }: { eden: string; onUploaded: () => void }) {
-  const [credits, setCredits] = useState<StudioCredit[]>([])
-  const [movieId, setMovieId] = useState('')
-  const [title, setTitle] = useState('')
+function ShortsWorkspace({
+  routeId,
+  onRouteChange,
+  isPerson,
+  onChanged,
+}: {
+  routeId: string
+  onRouteChange: Dispatch<SetStateAction<string>>
+  isPerson: boolean
+  onChanged: () => void
+}) {
+  const [name, setName] = useState('')
+  const [genre, setGenre] = useState('')
+  const [genreOptions, setGenreOptions] = useState<GenreOption[]>([])
+  const [description, setDescription] = useState('')
+  const [time, setTime] = useState('60')
+  const [shortType, setShortType] = useState<'clip' | 'ai'>('clip')
+  const [moviesId, setMoviesId] = useState('0')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [attachableTitles, setAttachableTitles] = useState<AttachableTitle[]>([])
   const [file, setFile] = useState<File | null>(null)
-  const [loadingCredits, setLoadingCredits] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [contributions, setContributions] = useState<Contribution[]>([])
   const [editing, setEditing] = useState<Contribution | null>(null)
+
+  const shortUploadPoller = useUploadJobsPoller({
+    mode: 'business',
+    entityType: 'mini_series',
+    onJobCompleted: () => {
+      loadContributions()
+      onChanged()
+    },
+  })
 
   const loadContributions = async () => {
     try {
@@ -815,7 +1291,40 @@ function MiniSeriesUploadPanel({ eden, onUploaded }: { eden: string; onUploaded:
         ),
         { method: 'GET' },
       )
-      if (status) setContributions(data)
+      if (status) setContributions(data || [])
+    } catch (error) {
+      console.log(error, 'error')
+    }
+  }
+
+  const loadAttachableTitles = async (q = '') => {
+    try {
+      const { status, data } = await personFetch(ATTACHABLE_TITLES_URL, {
+        method: 'POST',
+        body: JSON.stringify({ query: q }),
+      })
+      if (status) setAttachableTitles(data || [])
+    } catch (error) {
+      console.log(error, 'error')
+    }
+  }
+
+  const loadGenres = async () => {
+    try {
+      const { status, data } = await personFetch(PERSON_GENRE_URL, { method: 'GET' })
+      if (status && Array.isArray(data)) {
+        const seen = new Set<string>()
+        const unique: GenreOption[] = []
+        for (const item of data) {
+          const gName = String(item?.name || '').trim()
+          if (!gName) continue
+          const lower = gName.toLowerCase()
+          if (seen.has(lower)) continue
+          seen.add(lower)
+          unique.push({ id: item.id, name: gName, mode: item.mode })
+        }
+        setGenreOptions(unique)
+      }
     } catch (error) {
       console.log(error, 'error')
     }
@@ -823,48 +1332,65 @@ function MiniSeriesUploadPanel({ eden, onUploaded }: { eden: string; onUploaded:
 
   useEffect(() => {
     loadContributions()
+    loadAttachableTitles('')
+    loadGenres()
   }, [])
 
-  //the title list refills whenever the studio above changes, and the stale title goes with it
-  useEffect(() => {
-    if (!eden) return
-    setMovieId('')
-    setLoadingCredits(true)
-    ;(async () => {
-      try {
-        const { status, data } = await personFetch(
-          endpoint(import.meta.env.VITE_PERSON_STUDIO_MEDIA, import.meta.env.VITE_PERSON_STUDIO_MEDIA_LIVE),
-          { method: 'POST', body: JSON.stringify({ eden }) },
-        )
-        setLoadingCredits(false)
-        if (status) {
-          setCredits(data)
-          if (data.length > 0) setMovieId(String(data[0].movie_id))
-        } else {
-          setCredits([])
-        }
-      } catch (error) {
-        setLoadingCredits(false)
-        console.log(error, 'error')
+  // Detect video duration automatically when file is chosen and enforce 6-minute (360s) limit
+  const handleFileChange = (selected: File | null) => {
+    if (!selected) {
+      setFile(null)
+      return
+    }
+    const videoEl = document.createElement('video')
+    videoEl.preload = 'metadata'
+    const objectUrl = URL.createObjectURL(selected)
+    videoEl.onloadedmetadata = () => {
+      URL.revokeObjectURL(objectUrl)
+      const dur = Math.ceil(videoEl.duration || 0)
+      if (dur > 360) {
+        toast.error(`Video is ${formatSeconds(dur)} long. Shorts must be 6 minutes (360 seconds) or less.`)
+        setFile(null)
+        return
       }
-    })()
-  }, [eden])
+      if (dur > 0) {
+        setTime(String(dur))
+      }
+      setFile(selected)
+    }
+    videoEl.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      setFile(selected)
+    }
+    videoEl.src = objectUrl
+  }
 
   const upload = async () => {
-    if (!movieId) {
-      toast.error('Pick a title you are credited on')
+    if (!name.trim()) {
+      toast.error('Enter a name for the short')
+      return
+    }
+    const sec = Number(time || 0)
+    if (!Number.isFinite(sec) || sec <= 0 || sec > 360) {
+      toast.error('Duration must be between 1 and 360 seconds (6 minutes max)')
       return
     }
     if (!file) {
-      toast.error('Attach a mini series video')
+      toast.error('Attach a short video file (max 6 minutes)')
       return
     }
 
-    //multipart, so no JSON content-type here - the browser sets its own boundary
     const body = new FormData()
     body.append('mini_series', file)
-    body.append('movie_id', movieId)
-    if (title) body.append('title', title)
+    body.append('name', name.trim())
+    body.append('title', name.trim())
+    body.append('genre', genre.trim())
+    body.append('description', description.trim())
+    body.append('time', String(Math.round(sec)))
+    body.append('short_type', shortType)
+    if (Number(moviesId) > 0) {
+      body.append('movies_id', moviesId)
+    }
 
     setUploading(true)
     try {
@@ -878,172 +1404,387 @@ function MiniSeriesUploadPanel({ eden, onUploaded }: { eden: string; onUploaded:
         },
       )
 
-      const { status, message, error } = await res.json()
+      const payload = await res.json()
+      const { status, message, error } = payload
       setUploading(false)
 
       if (status) {
-        toast.success(message)
-        setTitle('')
+        if (payload?.upload_id) {
+          const job = buildOptimisticJob('business', {
+            ...payload,
+            entity_type: 'mini_series',
+            entity_id: Number(payload?.data?.video_id || 0),
+            action: 'upload',
+          })
+          shortUploadPoller.trackJob(job)
+          broadcastQueuedUploadJob('business', {
+            ...payload,
+            entity_type: 'mini_series',
+            entity_id: Number(payload?.data?.video_id || 0),
+            action: 'upload',
+          })
+          toast.success('Short queued — waiting upload...')
+        } else {
+          toast.success(message)
+        }
+        setName('')
+        setGenre('')
+        setDescription('')
+        setTime('60')
+        setMoviesId('0')
         setFile(null)
-        loadContributions()
-        onUploaded()
+        await loadContributions()
+        onChanged()
+        onRouteChange('library')
         return
       }
       toast.error(error || message)
     } catch (error) {
       setUploading(false)
       console.log(error, 'error')
-      toast.error('Could not upload the mini series')
+      toast.error('Could not upload the short')
     }
   }
 
-  return (
-    <div className="grid gap-4">
+  if (routeId === 'library') {
+    return (
       <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Your Shorts Library</p>
+            <h2 className="text-lg font-semibold text-white">
+              Shorts You Uploaded ({contributions.length})
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => onRouteChange('upload')}
+            className="inline-flex h-9 items-center gap-2 rounded-md bg-clay-500 px-3 text-xs font-bold text-white transition hover:bg-clay-400"
+          >
+            <Upload className="size-3.5" />
+            Upload New Short
+          </button>
+        </div>
+
+        {contributions.length === 0 ? (
+          <div className="mt-4">
+            <EmptyPanel
+              icon={PlaySquare}
+              title="No shorts uploaded yet"
+              description="Switch to the Upload tab to upload AI videos or clips (up to 6 minutes)."
+            />
+          </div>
+        ) : (
+          <div className="mt-4 grid gap-3">
+            {contributions.map((item, idx) => {
+              const displayName = item.name || item.videos[0]?.name || 'Untitled Short'
+              const isAi = item.short_type === 'ai'
+              const liveJob = shortUploadPoller.jobs.find(
+                (j) =>
+                  (item.upload_id && j.id === item.upload_id) ||
+                  (j.entity_type === 'mini_series' && j.entity_id === item.video_id),
+              )
+              const resolvedStatus = liveJob?.status || item.upload_status || (item.videos[0]?.key ? 'uploaded' : 'waiting')
+              const statusLabel = getDisplayUploadStatus(resolvedStatus)
+              const progressPct =
+                statusLabel === 'uploaded'
+                  ? 100
+                  : Math.max(0, Math.min(99, Math.round(liveJob?.progress || 0)))
+              return (
+                <div key={idx} className="rounded-md border border-white/10 bg-[#111317] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-white">{displayName}</p>
+                        <span
+                          className={`rounded border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            isAi
+                              ? 'border-violet-300/30 bg-violet-300/10 text-violet-200'
+                              : 'border-teal-300/30 bg-teal-300/10 text-teal-200'
+                          }`}
+                        >
+                          {isAi ? 'AI Video' : 'Clip'}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                            statusLabel === 'uploaded'
+                              ? 'border-teal-400/30 bg-teal-400/10 text-teal-300'
+                              : statusLabel === 'failed'
+                                ? 'border-red-400/30 bg-red-400/10 text-red-300'
+                                : 'border-amber-300/30 bg-amber-300/10 text-amber-200'
+                          }`}
+                        >
+                          {statusLabel === 'waiting upload...'
+                            ? `waiting upload... ${progressPct}%`
+                            : statusLabel}
+                        </span>
+                        {item.genre ? (
+                          <span className="rounded border border-white/10 px-2 py-0.5 text-[10px] text-sand-100/70">
+                            {item.genre}
+                          </span>
+                        ) : null}
+                        <span className="rounded border border-white/10 px-2 py-0.5 text-[10px] text-sand-100/55">
+                          {formatSeconds(item.time)}
+                        </span>
+                      </div>
+
+                      {statusLabel === 'waiting upload...' && (
+                        <div className="mt-2 max-w-md">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full bg-clay-400 transition-all duration-300"
+                              style={{ width: `${progressPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {item.description ? (
+                        <p className="text-xs text-sand-100/65">{item.description}</p>
+                      ) : null}
+
+                      <p className="text-[11px] text-sand-100/45">
+                        {item.movies_id && item.movies_id > 0 ? (
+                          <span className="inline-flex items-center gap-1 text-teal-200">
+                            <Tag className="size-3" />
+                            Attached to {item.title || 'Catalog Title'} · {item.studio}
+                          </span>
+                        ) : (
+                          <span>Standalone Short · {item.date}</span>
+                        )}
+                      </p>
+                    </div>
+
+                    <div className="flex gap-2">
+                      {item.videos[0]?.key && !item.videos[0].key.includes('/') ? (
+                        <a
+                          href={`https://www.youtube.com/watch?v=${item.videos[0].key}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 px-3 text-xs text-sand-100/70 transition hover:bg-white/[0.06] hover:text-white"
+                        >
+                          <PlaySquare className="size-3.5" />
+                          Watch
+                        </a>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setEditing(editing?.video_id === item.video_id ? null : item)}
+                        className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 px-3 text-xs text-white transition hover:bg-white/[0.06]"
+                      >
+                        <Edit3 className="size-3.5" />
+                        {editing?.video_id === item.video_id ? 'Close' : 'Edit'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {editing?.video_id === item.video_id ? (
+                    <ReelEditPane
+                      reel={item}
+                      genreOptions={genreOptions}
+                      attachableTitles={attachableTitles}
+                      onDone={() => {
+                        setEditing(null)
+                        loadContributions()
+                        onChanged()
+                      }}
+                    />
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Default sub-route: 'upload'
+  return (
+    <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="grid size-10 place-items-center rounded-md border border-clay-300/25 bg-clay-500/15 text-clay-200">
             <Upload className="size-5" />
           </span>
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Your reel</p>
-            <h2 className="text-lg font-semibold text-white">Upload a mini series</h2>
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">
+              Shorts — Source: {isPerson ? 'person' : 'business'}
+            </p>
+            <h2 className="text-lg font-semibold text-white">Upload a Short (Max 6 Minutes)</h2>
           </div>
         </div>
-
-        <div className="mt-5 grid gap-4">
-            <div className="grid gap-4 md:grid-cols-2">
-              <label className="grid gap-2">
-                <span className="text-sm font-medium text-sand-100/70">Title</span>
-                <select
-                  className={inputClass}
-                  value={movieId}
-                  disabled={loadingCredits || credits.length === 0}
-                  onChange={(e) => setMovieId(e.target.value)}
-                >
-                  {loadingCredits ? (
-                    <option value="">Loading your titles...</option>
-                  ) : credits.length === 0 ? (
-                    <option value="">No credits with this studio</option>
-                  ) : (
-                    credits.map((credit) => (
-                      <option key={credit.movie_id} value={String(credit.movie_id)}>
-                        {credit.title} ({credit.type})
-                        {credit.character ? ` - as ${credit.character}` : ''}
-                      </option>
-                    ))
-                  )}
-                </select>
-                <span className="text-xs text-sand-100/38">Your credits inside the studio above.</span>
-              </label>
-
-              <Field label="Reel name (optional)" value={title} onChange={setTitle} placeholder="Behind the scenes" />
-            </div>
-
-            <label className="grid gap-2">
-              <span className="text-sm font-medium text-sand-100/70">Mini series video</span>
-              <input
-                type="file"
-                accept="video/*"
-                className={fileClass}
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
-            </label>
-
-            <button
-              type="button"
-              onClick={upload}
-              disabled={uploading || !movieId}
-              className="inline-flex h-10 w-fit items-center justify-center gap-2 rounded-md bg-clay-500 px-4 text-sm font-bold text-white transition hover:bg-clay-400 disabled:opacity-50"
-            >
-              <Upload className="size-4" />
-              {uploading ? 'Uploading...' : 'Upload mini series'}
-            </button>
-
-            <p className="text-xs text-sand-100/38">
-              Your reel counts toward that studio's mini series total. One reel per title - edit the one you have
-              to change it.
-            </p>
-        </div>
+        <span className="rounded-md border border-white/10 px-2.5 py-1 text-xs text-sand-100/60">
+          Max 360s (6:00)
+        </span>
       </div>
 
-      {contributions.length > 0 ? (
-        <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5">
-          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Contributed</p>
-          <h2 className="text-lg font-semibold text-white">Mini series you uploaded</h2>
+      <div className="mt-5 grid gap-4">
+        <div className="grid gap-4 md:grid-cols-3">
+          <Field label="Short Name *" value={name} onChange={setName} placeholder="e.g. Behind the scenes / AI Teaser" />
 
-          <div className="mt-4 grid gap-2">
-            {contributions.map((item) => (
-              <div key={item.video_id} className="rounded-md border border-white/10 bg-[#111317] px-3 py-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-white">
-                      {item.videos[0]?.name || `Reel ${item.video_id}`}
-                    </p>
-                    <p className="mt-1 text-xs text-sand-100/45">
-                      {[item.studio, item.title, item.type, item.date].filter(Boolean).join(' / ')}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    {item.videos[0]?.key ? (
-                      <a
-                        href={`https://www.youtube.com/watch?v=${item.videos[0].key}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 px-3 text-xs text-sand-100/70 transition hover:bg-white/[0.06] hover:text-white"
-                      >
-                        <PlaySquare className="size-3.5" />
-                        Watch
-                      </a>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => setEditing(editing?.video_id === item.video_id ? null : item)}
-                      className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 px-3 text-xs text-white transition hover:bg-white/[0.06]"
-                    >
-                      <Edit3 className="size-3.5" />
-                      {editing?.video_id === item.video_id ? 'Close' : 'Edit'}
-                    </button>
-                  </div>
-                </div>
+          <label className="grid gap-2">
+            <span className="text-sm font-medium text-sand-100/70">Genre</span>
+            <select
+              className={inputClass}
+              value={genre}
+              onChange={(e) => setGenre(e.target.value)}
+            >
+              <option value="">Select genre</option>
+              {genreOptions.map((g, idx) => (
+                <option key={idx} value={g.name}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
 
-                {editing?.video_id === item.video_id ? (
-                  <ReelEditPane
-                    reel={item}
-                    onDone={() => {
-                      setEditing(null)
-                      loadContributions()
-                      onUploaded()
-                    }}
-                  />
-                ) : null}
-              </div>
-            ))}
+          <Field
+            label="Duration (seconds, max 360)"
+            type="number"
+            value={time}
+            onChange={setTime}
+            placeholder="120"
+          />
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          {/* Identify if short is AI video or Clip */}
+          <div className="grid gap-2">
+            <span className="text-sm font-medium text-sand-100/70">Short Type (AI Video or Clip)</span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setShortType('clip')}
+                className={`flex h-10 items-center justify-center gap-2 rounded-md border text-xs font-semibold transition ${
+                  shortType === 'clip'
+                    ? 'border-teal-300/50 bg-teal-300/15 text-teal-200'
+                    : 'border-white/10 bg-[#111317] text-sand-100/60 hover:text-white'
+                }`}
+              >
+                <Film className="size-4" />
+                Standard Clip
+              </button>
+              <button
+                type="button"
+                onClick={() => setShortType('ai')}
+                className={`flex h-10 items-center justify-center gap-2 rounded-md border text-xs font-semibold transition ${
+                  shortType === 'ai'
+                    ? 'border-violet-300/50 bg-violet-300/15 text-violet-200'
+                    : 'border-white/10 bg-[#111317] text-sand-100/60 hover:text-white'
+                }`}
+              >
+                <Sparkles className="size-4" />
+                AI Video
+              </button>
+            </div>
+          </div>
+
+          {/* Optional attach to an existing Movie | TV Episode (without showing movies_id) */}
+          <div className="grid gap-2">
+            <span className="text-sm font-medium text-sand-100/70">
+              Attach to Existing Movie / TV Episode (Optional)
+            </span>
+            <div className="flex gap-2">
+              <input
+                className="h-10 w-40 rounded-md border border-white/10 bg-[#111317] px-2.5 text-xs text-white outline-none"
+                placeholder="Filter titles..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value)
+                  loadAttachableTitles(e.target.value)
+                }}
+              />
+              <select
+                className={inputClass}
+                value={moviesId}
+                onChange={(e) => setMoviesId(e.target.value)}
+              >
+                <option value="0">Standalone Short (Not attached to a movie/episode)</option>
+                {attachableTitles.map((t, idx) => (
+                  <option key={idx} value={String(t.movies_id)}>
+                    [{t.type.toUpperCase()}] {t.title} — {t.studio}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         </div>
-      ) : null}
+
+        <label className="grid gap-2">
+          <span className="text-sm font-medium text-sand-100/70">Description</span>
+          <textarea
+            rows={2}
+            className={textareaClass}
+            placeholder="Describe what happens in this short..."
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </label>
+
+        <label className="grid gap-2">
+          <span className="text-sm font-medium text-sand-100/70">Video File (Max 6 minutes)</span>
+          <input
+            type="file"
+            accept="video/*"
+            className={fileClass}
+            onChange={(e) => handleFileChange(e.target.files?.[0] ?? null)}
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={upload}
+          disabled={uploading}
+          className="inline-flex h-10 w-fit items-center justify-center gap-2 rounded-md bg-clay-500 px-4 text-sm font-bold text-white transition hover:bg-clay-400 disabled:opacity-50"
+        >
+          <Upload className="size-4" />
+          {uploading ? 'Uploading Short...' : 'Upload Short'}
+        </button>
+      </div>
     </div>
   )
 }
 
-//Rename a reel, swap the video behind it, or withdraw it. The title a reel is filed against
-//does not move - that would re-point the tally at another studio, so it means a fresh upload.
-function ReelEditPane({ reel, onDone }: { reel: Contribution; onDone: () => void }) {
-  const [name, setName] = useState(reel.videos[0]?.name || '')
+function ReelEditPane({
+  reel,
+  genreOptions,
+  attachableTitles,
+  onDone,
+}: {
+  reel: Contribution
+  genreOptions: GenreOption[]
+  attachableTitles: AttachableTitle[]
+  onDone: () => void
+}) {
+  const [name, setName] = useState(reel.name || reel.videos[0]?.name || '')
+  const [genre, setGenre] = useState(reel.genre || reel.videos[0]?.genre || '')
+  const [description, setDescription] = useState(reel.description || reel.videos[0]?.description || '')
+  const [time, setTime] = useState(String(reel.time ?? reel.videos[0]?.time ?? 60))
+  const [shortType, setShortType] = useState<'clip' | 'ai'>(
+    reel.short_type === 'ai' ? 'ai' : 'clip',
+  )
+  const [moviesId, setMoviesId] = useState(String(reel.movies_id || 0))
   const [file, setFile] = useState<File | null>(null)
   const [saving, setSaving] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
 
   const save = async () => {
-    const renamed = name && name !== reel.videos[0]?.name
-
-    if (!renamed && !file) {
-      toast.error('Change the name or attach a replacement video')
+    const sec = Number(time || 0)
+    if (!Number.isFinite(sec) || sec <= 0 || sec > 360) {
+      toast.error('Duration must be between 1 and 360 seconds (6 minutes max)')
       return
     }
 
     const body = new FormData()
     body.append('video_id', String(reel.video_id))
-    if (renamed) body.append('title', name)
+    body.append('name', name.trim())
+    body.append('title', name.trim())
+    body.append('genre', genre.trim())
+    body.append('description', description.trim())
+    body.append('time', String(Math.round(sec)))
+    body.append('short_type', shortType)
+    body.append('movies_id', moviesId)
     if (file) body.append('mini_series', file)
 
     setSaving(true)
@@ -1058,11 +1799,22 @@ function ReelEditPane({ reel, onDone }: { reel: Contribution; onDone: () => void
         },
       )
 
-      const { status, message, error } = await res.json()
+      const payload = await res.json()
+      const { status, message, error } = payload
       setSaving(false)
 
       if (status) {
-        toast.success(message)
+        if (payload?.upload_id) {
+          broadcastQueuedUploadJob('business', {
+            ...payload,
+            entity_type: 'mini_series',
+            entity_id: reel.video_id,
+            action: 'update',
+          })
+          toast.success('Video update queued — waiting upload...')
+        } else {
+          toast.success(message)
+        }
         onDone()
         return
       }
@@ -1070,7 +1822,7 @@ function ReelEditPane({ reel, onDone }: { reel: Contribution; onDone: () => void
     } catch (error) {
       setSaving(false)
       console.log(error, 'error')
-      toast.error('Could not save the reel')
+      toast.error('Could not save the short')
     }
   }
 
@@ -1092,30 +1844,85 @@ function ReelEditPane({ reel, onDone }: { reel: Contribution; onDone: () => void
     } catch (error) {
       setSaving(false)
       console.log(error, 'error')
-      toast.error('Could not withdraw the reel')
+      toast.error('Could not remove the short')
     }
   }
 
   return (
     <div className="mt-4 grid gap-4 border-t border-white/10 pt-4">
-      <p className="text-xs text-sand-100/38">
-        Filed against {[reel.studio, reel.title].filter(Boolean).join(' / ')}. To file against another title,
-        withdraw this reel and upload again.
-      </p>
+      <div className="grid gap-4 md:grid-cols-3">
+        <Field label="Short Name" value={name} onChange={setName} placeholder="Short title" />
 
-      <Field label="Reel name" value={name} onChange={setName} placeholder="Behind the scenes" />
+        <label className="grid gap-2">
+          <span className="text-sm font-medium text-sand-100/70">Genre</span>
+          <select
+            className={inputClass}
+            value={genre}
+            onChange={(e) => setGenre(e.target.value)}
+          >
+            <option value="">Select genre</option>
+            {genre && !genreOptions.some((g) => g.name.toLowerCase() === genre.toLowerCase()) ? (
+              <option value={genre}>{genre}</option>
+            ) : null}
+            {genreOptions.map((g, idx) => (
+              <option key={idx} value={g.name}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <Field label="Duration (seconds, max 360)" type="number" value={time} onChange={setTime} placeholder="120" />
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <label className="grid gap-2">
+          <span className="text-sm font-medium text-sand-100/70">Short Type</span>
+          <select
+            className={inputClass}
+            value={shortType}
+            onChange={(e) => setShortType(e.target.value === 'ai' ? 'ai' : 'clip')}
+          >
+            <option value="clip">Standard Clip</option>
+            <option value="ai">AI Video</option>
+          </select>
+        </label>
+
+        <label className="grid gap-2">
+          <span className="text-sm font-medium text-sand-100/70">Attached Movie / TV Episode</span>
+          <select
+            className={inputClass}
+            value={moviesId}
+            onChange={(e) => setMoviesId(e.target.value)}
+          >
+            <option value="0">Standalone Short (None)</option>
+            {attachableTitles.map((t, idx) => (
+              <option key={idx} value={String(t.movies_id)}>
+                [{t.type.toUpperCase()}] {t.title} — {t.studio}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
 
       <label className="grid gap-2">
-        <span className="text-sm font-medium text-sand-100/70">Replace the video (optional)</span>
+        <span className="text-sm font-medium text-sand-100/70">Description</span>
+        <textarea
+          rows={2}
+          className={textareaClass}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </label>
+
+      <label className="grid gap-2">
+        <span className="text-sm font-medium text-sand-100/70">Replace Video File (optional)</span>
         <input
           type="file"
           accept="video/*"
           className={fileClass}
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
         />
-        <span className="text-xs text-sand-100/38">
-          Leave empty to only rename. A replacement removes the reel it supersedes.
-        </span>
       </label>
 
       <div className="flex flex-wrap gap-2">
@@ -1126,7 +1933,7 @@ function ReelEditPane({ reel, onDone }: { reel: Contribution; onDone: () => void
           className="inline-flex h-9 items-center gap-2 rounded-md bg-clay-500 px-3 text-sm font-bold text-white transition hover:bg-clay-400 disabled:opacity-50"
         >
           <Save className="size-4" />
-          {saving ? 'Saving...' : file ? 'Replace reel' : 'Save name'}
+          {saving ? 'Saving...' : 'Save Changes'}
         </button>
 
         {confirmRemove ? (
@@ -1138,7 +1945,7 @@ function ReelEditPane({ reel, onDone }: { reel: Contribution; onDone: () => void
               className="inline-flex h-9 items-center gap-2 rounded-md border border-red-300/25 bg-red-400/10 px-3 text-sm font-bold text-red-100 transition hover:bg-red-400/15 disabled:opacity-50"
             >
               <Trash2 className="size-4" />
-              Withdraw for good
+              Confirm Remove
             </button>
             <button
               type="button"
@@ -1155,22 +1962,14 @@ function ReelEditPane({ reel, onDone }: { reel: Contribution; onDone: () => void
             className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 px-3 text-sm text-sand-100/60 transition hover:bg-white/[0.06] hover:text-white"
           >
             <Trash2 className="size-4" />
-            Withdraw reel
+            Remove Short
           </button>
         )}
       </div>
-
-      {confirmRemove ? (
-        <p className="text-xs text-red-200/70">
-          This deletes the video and takes its tally off {reel.studio}'s mini series total.
-        </p>
-      ) : null}
     </div>
   )
 }
 
-//Item 10: open casting calls. The backend sorts the ones matching this person's department or
-//skills to the top, and item 11's contact form is attached to each one.
 function CastingPanel() {
   const [calls, setCalls] = useState<CastingCall[]>([])
   const [value, setValue] = useState('')
@@ -1251,8 +2050,8 @@ function CastingPanel() {
           description="When a studio posts a role, it shows here - the ones matching your department or skills first."
         />
       ) : (
-        calls.map((call) => (
-          <article key={call.casting_id} className="rounded-lg border border-white/10 bg-white/[0.035] p-4">
+        calls.map((call, idx) => (
+          <article key={idx} className="rounded-lg border border-white/10 bg-white/[0.035] p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-white">{call.title}</p>
@@ -1319,7 +2118,6 @@ function CastingPanel() {
   )
 }
 
-//Item 11: contact any studio the person has worked with, plus the log of what was already sent.
 function MessagesPanel() {
   const [studios, setStudios] = useState<Studio[]>([])
   const [sent, setSent] = useState<SentMessage[]>([])
@@ -1338,7 +2136,7 @@ function MessagesPanel() {
   }
 
   useEffect(() => {
-    (async () => {
+    ;(async () => {
       try {
         const { status, data } = await personFetch(
           endpoint(import.meta.env.VITE_PERSON_STUDIOS, import.meta.env.VITE_PERSON_STUDIOS_LIVE),
@@ -1406,8 +2204,8 @@ function MessagesPanel() {
                 value={form.eden}
                 onChange={(e) => setForm((prev) => ({ ...prev, eden: e.target.value }))}
               >
-                {studios.map((studio) => (
-                  <option key={studio.eden} value={String(studio.eden)}>
+                {studios.map((studio, idx) => (
+                  <option key={idx} value={String(studio.eden)}>
                     {studio.name}
                   </option>
                 ))}
@@ -1447,8 +2245,8 @@ function MessagesPanel() {
         {sent.length === 0 ? (
           <EmptyPanel icon={Send} title="Nothing sent yet" description="Messages you send a studio are listed here." />
         ) : (
-          sent.map((item) => (
-            <article key={item.message_id} className="rounded-lg border border-white/10 bg-white/[0.035] p-4">
+          sent.map((item, idx) => (
+            <article key={idx} className="rounded-lg border border-white/10 bg-white/[0.035] p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-white">{item.subject}</p>
@@ -1491,20 +2289,6 @@ function Field({
         onChange={(e) => onChange(e.target.value)}
       />
     </label>
-  )
-}
-
-function StatusRow({ label, complete, value }: { label: string; complete: boolean; value: string }) {
-  const Icon = complete ? CheckCircle2 : Circle
-
-  return (
-    <div className="flex items-center justify-between gap-3 rounded-md border border-white/10 bg-[#111317] px-3 py-3">
-      <div className="flex items-center gap-3">
-        <Icon className={`size-4 ${complete ? 'text-teal-200' : 'text-sand-100/35'}`} />
-        <span className="text-sm font-medium text-white">{label}</span>
-      </div>
-      <span className="truncate text-xs text-sand-100/45">{value}</span>
-    </div>
   )
 }
 

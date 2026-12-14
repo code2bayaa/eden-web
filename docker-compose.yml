@@ -1,0 +1,119 @@
+services:
+  local:
+    build:
+      context: ../../back-end/local
+      dockerfile: Dockerfile
+    container_name: EDENlocal
+    restart: unless-stopped
+    environment:
+      port: 5005
+      host: mysql
+      user: root
+      password: ${MYSQL_ROOT_PASSWORD:-uko_root_password}
+      database: uko
+      environment: development
+      api_key: wekesa_super_secret_key_123
+      secret_key: wekesa_secret_key_345
+      db_secret: wekesa_secret_key_678
+      mpesa_api: https://api.safaricom.co.ke
+      mpesa_key: "gtQZGSDVoYA3GgnA7o0tu6NAfnUAeeCJ"
+      mpesa_secret: "HxIOtWmnI2hBLEAZ"
+      passkey: "4d18cfc9aa93487f41ca35c09ac88556c6f3bc2de04f2ba06075fc6914320803"
+      short_code: "4073709"
+      callback: "https://socket.uko-app.com/mpesa/callback"
+      fetch_user: http://localhost/uko/development/eden/fetch_user
+      signin: http://localhost/uko/development/eden/signin
+      signup: http://localhost/uko/development/eden/signup
+      signout: http://localhost/uko/development/eden/signout
+      B2_KEY_ID: 0032adb4a40ca8e0000000002
+      B2_APP_KEY: K0034+ZafMallIKT8dvkulrdegKdbck
+      B2_BUCKET_ID: f2da5d9b340a84009cca081e
+      B2_BUCKET_NAME: UKObucket
+      PUBLIC_B2_KEY_ID: 0032adb4a40ca8e0000000003
+      PUBLIC_B2_APP_KEY: K003T4KRwBIVG6obkN5qu4Mf4DNFcwQ
+      PUBLIC_B2_BUCKET_ID: 82fa4dbb345a5450ac2a081e
+      PUBLIC_B2_BUCKET_NAME: UKOpublic
+      Authorization: "https://api.backblazeb2.com/b2api/v2/b2_authorize_account"
+      signin_live:
+      signup_live:
+      GOOGLE_APPLICATION_CREDENTIALS: ./json/google_vision.json
+      GMAIL_USER: ukoapp254@gmail.com
+      GMAIL_APP_PASSWORD: "lbel tshc kpkj gnsm"
+      b2c_initiator_name:
+      b2c_security_credential:
+      b2c_short_code:
+      sockets_url: https://socket.uko-app.co.ke
+      SOCKETS_API_KEY: wekesa_socket_key_1234
+      min_withdrawal: 100
+      socket_room_key:
+      mobile_api_key: 5dc5c98794f321bf4fba03abc3e36fc6a0f08e17fedc1d16
+      trust_proxy: loopback
+      ENTRY_SERVICE_KEY: luSQdkH9YNoKb2UE3uhnXwZgNly9ozVjWj4FJ8QuHfY
+      ENTRY_ALLOWED_IPS: 127.0.0.1,::1,63.250.61.73
+      SERVER_NAME: PR
+      PR_WEB_ENTRY: https://eden-web-entry.uko-app.co.ke
+      DR_WEB_ENTRY: https://eden-web-entry-dr.uko-app.co.ke
+      PR_MOBILE_ENTRY: https://eden-mobile-entry.uko-app.co.ke
+      DR_MOBILE_ENTRY: https://eden-mobile-entry-dr.uko-app.co.ke
+      PR_TV_ENTRY: https://tv-entry.uko-app.co.ke
+      DR_TV_ENTRY: https://tv-entry-dr.uko-app.co.ke
+      REPLICATION_MAX_RETRIES: 3
+      REPLICATION_RETRY_DELAY_MS: 250
+      FAILOVER_POLL_MS: 5000
+    ports:
+      - "5005:5005"
+    networks:
+      eden-network:
+        aliases:
+          - eden
+          - business
+          - studio
+          - users
+          - database
+          - person
+          - media
+          - payment
+      uko-network:
+
+  eden-web-entry:
+    build:
+      context: ../../back-end/web-entry
+      dockerfile: Dockerfile
+    container_name: EDENweb-entry
+    restart: unless-stopped
+    env_file:
+      - ../../back-end/web-entry/.env
+    depends_on:
+      - local
+    environment:
+      port: 7017
+      environment: production
+      USE_DOCKER_SERVICES: "true"
+      cors_origins: http://localhost:3010,http://127.0.0.1:3010,http://EDENweb-app:3010
+    ports:
+      - "7017:7017"
+    networks:
+      - eden-network
+
+  EDENweb-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_ENVIRONMENT: production
+    container_name: EDENweb-app
+    restart: unless-stopped
+    depends_on:
+      - eden-web-entry
+    ports:
+      - "3010:3010"
+    networks:
+      - eden-network
+
+networks:
+  eden-network:
+    name: eden-network
+    driver: bridge
+  uko-network:
+    external: true
+    name: uko-network

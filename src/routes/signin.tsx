@@ -7,11 +7,13 @@ import { Label } from "./../components/ui/label";
 import { Button } from "./../components/ui/button";
 import { toast, Toaster } from "sonner";
 import { Eye, EyeOff } from "lucide-react";
-import { useNavigate, redirect  } from "@tanstack/react-router";
+import { useNavigate, redirect } from "@tanstack/react-router";
+import { hasSqlInjection, validateFormSecurity } from "./../lib/formSecurity";
+
 export const Route = createFileRoute("/signin")({
   beforeLoad: async () => {
     const isLoggedIn = await Authentication();
-    console.log("isLoggedIn", isLoggedIn)
+    console.log("isLoggedIn", isLoggedIn);
 
     // If user already logged in → redirect away from signin
     if (isLoggedIn) {
@@ -35,85 +37,128 @@ const schema = z.object({
   phone: z
     .string()
     .trim()
-    .regex(/^254\d{9}$/, "phone_format"),
-  password: z.string().min(6, "Password must be at least 6 characters"),
+    .regex(/^254\d{9}$/, "phone_format")
+    .refine((v) => !hasSqlInjection(v), "Invalid characters detected in telephone"),
+  password: z
+    .string()
+    .min(6, "Password must be at least 6 characters")
+    .refine((v) => !hasSqlInjection(v), "Invalid SQL injection pattern detected in password"),
 });
-async function Authentication() {
-  const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_AUTHENTICATION : import.meta.env.VITE_AUTHENTICATION_LIVE}`,{
-    method:"GET",
-    credentials: "include",
-    headers: {
-      'Content-Type': 'application/json', // Indicates the body is JSON
-      'x-api-key':import.meta.env.VITE_API_KEY
-    },
-  });  
 
-  const {
-  status,
-  } = await res.json();
-  return status;
+async function Authentication() {
+  try {
+    const res = await fetch(
+      `${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_AUTHENTICATION : import.meta.env.VITE_AUTHENTICATION_LIVE}`,
+      {
+        method: "GET",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": import.meta.env.VITE_API_KEY,
+        },
+      },
+    );
+
+    const { status } = await res.json();
+    return status;
+  } catch (error) {
+    console.log("could not signin", error);
+    return false;
+  }
 }
+
 function SignIn() {
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [honeypot, setHoneypot] = useState("");
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState<boolean>(false);
   const navigate = useNavigate();
 
-
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
-    const result = schema.safeParse({ phone, password });
-    if (!result.success) {
-      const fieldErrors: Record<string, string> = {};
-      for (const issue of result.error.issues) {
-        fieldErrors[issue.path[0] as string] = issue.message;
-      }
+
+    const sec = validateFormSecurity({ phone, password }, honeypot);
+    if (!sec.safe) {
       setLoading(false);
-      setErrors(fieldErrors);
+      setErrors(sec.fieldErrors);
+      toast.error(sec.message || "Security validation failed");
       return;
     }
-    setErrors({});
-    const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_SIGN_IN : import.meta.env.VITE_SIGN_IN_LIVE}`,{
-      method:"POST",
-      credentials: "include",
-      body : JSON.stringify({
-        password,
-        telephone:phone
-      }),
-      headers: {
-        'Content-Type': 'application/json', // Indicates the body is JSON
-        'x-api-key':import.meta.env.VITE_API_KEY
-      },
-    });
 
-    const {status, error, message} = await res.json()
-    setLoading(false)
-    if(error){
-      toast.error('Retry: ' + error)
-      return 
-    }
-    
-    if(status){
-      toast.success(message)
-      toast.success("Welcome back!");
-      navigate({
-        to:"/studio/dashboard"
-      })
-    }else{
-      toast.error(message)
-    }
+    const result = schema.safeParse({ phone, password });
+    try {
+      if (!result.success) {
+        const fieldErrors: Record<string, string> = {};
+        for (const issue of result.error.issues) {
+          fieldErrors[issue.path[0] as string] = issue.message;
+        }
+        setLoading(false);
+        setErrors(fieldErrors);
+        return;
+      }
+      setErrors({});
+      const res = await fetch(
+        `${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_SIGN_IN : import.meta.env.VITE_SIGN_IN_LIVE}`,
+        {
+          method: "POST",
+          credentials: "include",
+          body: JSON.stringify({
+            password,
+            telephone: phone,
+            honeypot,
+          }),
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": import.meta.env.VITE_API_KEY,
+          },
+        },
+      );
 
-    return;
-    
+      const { status, error, message } = await res.json();
+      setLoading(false);
+      if (error) {
+        toast.error("Retry: " + error);
+        return;
+      }
+
+      if (status) {
+        toast.success(message);
+        toast.success("Welcome back!");
+        navigate({
+          to: "/studio/dashboard",
+        });
+      } else {
+        toast.error(message);
+      }
+
+      return;
+    } catch (error) {
+      console.log(error, "error");
+      setLoading(false);
+      toast.error("" + error);
+    }
   }
 
   return (
     <AuthShell title="Sign In" subtitle="Grow Your Audience - Add Quality Films.">
       <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        {/* Honeypot anti-bot trap field */}
+        <div aria-hidden="true" className="pointer-events-none absolute -left-[9999px] h-0 w-0 overflow-hidden opacity-0">
+          <Label htmlFor="website_hp">Website</Label>
+          <input
+            id="website_hp"
+            name="website"
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypot}
+            onChange={(e) => setHoneypot(e.target.value)}
+          />
+        </div>
+
         <div className="space-y-2">
           <Label htmlFor="phone">Telephone</Label>
           <Input
@@ -125,7 +170,13 @@ function SignIn() {
           />
           {errors.phone && (
             <p className="text-xs text-destructive">
-              Phone must start with <strong className="rounded bg-destructive/15 px-1 font-semibold">254</strong> (no +), e.g. 254712345678
+              {errors.phone === "phone_format" ? (
+                <>
+                  Phone must start with <strong className="rounded bg-destructive/15 px-1 font-semibold">254</strong> (no +), e.g. 254712345678
+                </>
+              ) : (
+                errors.phone
+              )}
             </p>
           )}
         </div>
@@ -183,4 +234,3 @@ function SignIn() {
     </AuthShell>
   );
 }
-

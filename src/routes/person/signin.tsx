@@ -6,6 +6,7 @@ import { Input } from "./../../components/ui/input";
 import { Label } from "./../../components/ui/label";
 import { Button } from "./../../components/ui/button";
 import { toast, Toaster } from "sonner";
+import { hasSqlInjection, validateFormSecurity } from "./../../lib/formSecurity";
 
 export const Route = createFileRoute("/person/signin")({
   beforeLoad: async () => {
@@ -19,21 +20,32 @@ export const Route = createFileRoute("/person/signin")({
   },
   head: () => ({
     meta: [
-      { title: "Person Sign In — EDEN" },
-      { name: "description", content: "Cast and crew sign in to the EDEN person dashboard with the email their studio registered." },
-      { property: "og:title", content: "Person Sign In — EDEN" },
-      { property: "og:description", content: "Sign in to your EDEN person profile." },
+      { title: "Business & Actor Sign In — EDEN" },
+      {
+        name: "description",
+        content:
+          "Sign in to your EDEN Business or Actor account with your telephone number and password.",
+      },
+      { property: "og:title", content: "Business & Actor Sign In — EDEN" },
+      {
+        property: "og:description",
+        content: "Sign in to your EDEN Business / Actor dashboard.",
+      },
     ],
   }),
   component: PersonSignIn,
 });
 
-const emailSchema = z.object({
-  email: z.string().trim().email("Insert the email your studio registered"),
-});
-
-const codeSchema = z.object({
-  otp: z.string().trim().regex(/^\d{6}$/, "The code is 6 digits"),
+const signInSchema = z.object({
+  telephone: z
+    .string()
+    .trim()
+    .min(9, "Enter your registered telephone number")
+    .refine((v) => !hasSqlInjection(v), "Invalid characters or SQL injection pattern detected in telephone"),
+  password: z
+    .string()
+    .min(4, "Password must be at least 4 characters")
+    .refine((v) => !hasSqlInjection(v), "Invalid characters or SQL injection pattern detected in password"),
 });
 
 export async function PersonAuthentication() {
@@ -62,21 +74,33 @@ export async function PersonAuthentication() {
 }
 
 function PersonSignIn() {
-  //two steps on one card - ask for the email, then for the code mailed to it
-  const [stage, setStage] = useState<"email" | "code">("email");
-  const [email, setEmail] = useState("");
-  const [otp, setOtp] = useState("");
+  const [telephone, setTelephone] = useState("");
+  const [password, setPassword] = useState("");
+  const [honeypot, setHoneypot] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState<boolean>(false);
   const navigate = useNavigate();
 
-  async function requestCode(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
 
-    const result = emailSchema.safeParse({ email });
+    const sec = validateFormSecurity({ telephone, password }, honeypot);
+    if (!sec.safe) {
+      setErrors(sec.fieldErrors);
+      setLoading(false);
+      toast.error(sec.message || "Security validation failed");
+      return;
+    }
+
+    const result = signInSchema.safeParse({ telephone, password });
     if (!result.success) {
-      setErrors({ email: result.error.issues[0].message });
+      const nextErrors: Record<string, string> = {};
+      for (const issue of result.error.issues) {
+        const key = String(issue.path[0] || "telephone");
+        if (!nextErrors[key]) nextErrors[key] = issue.message;
+      }
+      setErrors(nextErrors);
       setLoading(false);
       return;
     }
@@ -92,7 +116,7 @@ function PersonSignIn() {
         {
           method: "POST",
           credentials: "include",
-          body: JSON.stringify({ email }),
+          body: JSON.stringify({ telephone, password, honeypot }),
           headers: {
             "Content-Type": "application/json",
             "x-api-key": import.meta.env.VITE_API_KEY,
@@ -109,141 +133,99 @@ function PersonSignIn() {
       }
 
       if (status) {
-        toast.success(message);
-        setStage("code");
-        return;
-      }
-
-      toast.error(message);
-    } catch (error) {
-      setLoading(false);
-      toast.error("Could not reach the garden. Try again later.");
-    }
-  }
-
-  async function confirmCode(e: React.FormEvent) {
-    e.preventDefault();
-    setLoading(true);
-
-    const result = codeSchema.safeParse({ otp });
-    if (!result.success) {
-      setErrors({ otp: result.error.issues[0].message });
-      setLoading(false);
-      return;
-    }
-    setErrors({});
-
-    try {
-      const res = await fetch(
-        `${
-          import.meta.env.VITE_ENVIRONMENT === "development"
-            ? import.meta.env.VITE_PERSON_SIGN_IN_CONFIRM
-            : import.meta.env.VITE_PERSON_SIGN_IN_CONFIRM_LIVE
-        }`,
-        {
-          method: "POST",
-          credentials: "include",
-          body: JSON.stringify({ email, otp }),
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": import.meta.env.VITE_API_KEY,
-          },
-        },
-      );
-
-      const { status, message, error } = await res.json();
-      setLoading(false);
-
-      if (error) {
-        toast.error("Retry: " + error);
-        return;
-      }
-
-      if (status) {
-        toast.success("Welcome back to the credits.");
+        toast.success("Welcome back to EDEN.");
         navigate({ to: "/person/dashboard" });
         return;
       }
 
-      toast.error(message);
-    } catch (error) {
+      toast.error(message || "Incorrect telephone or password");
+    } catch {
       setLoading(false);
       toast.error("Could not reach the garden. Try again later.");
     }
   }
 
   return (
-    <AuthShell title="Person" subtitle="Cast & Crew - Own Your Credits.">
-      {stage === "email" ? (
-        <form onSubmit={requestCode} className="space-y-5" noValidate>
-          <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email"
-              type="email"
-              placeholder="actor@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">
-              Use the address the studio registered on your person profile. We mail you a one time code.
-            </p>
-            {errors.email && <p className="text-xs text-destructive">{errors.email}</p>}
-          </div>
+    <AuthShell
+      title="Business & Person"
+      subtitle="Creators, Cast & Crew — Sign in with your telephone and password."
+    >
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        {/* Honeypot anti-bot trap field */}
+        <div aria-hidden="true" className="pointer-events-none absolute -left-[9999px] h-0 w-0 overflow-hidden opacity-0">
+          <Label htmlFor="person_signin_website_hp">Website</Label>
+          <input
+            id="person_signin_website_hp"
+            name="website"
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypot}
+            onChange={(e) => setHoneypot(e.target.value)}
+          />
+        </div>
 
-          <Button
-            type="submit"
-            disabled={loading}
-            className="w-full uppercase tracking-widest"
-            style={{ background: "var(--gradient-primary)", boxShadow: "var(--shadow-glow)" }}
+        <div className="space-y-2">
+          <Label htmlFor="telephone">Telephone</Label>
+          <Input
+            id="telephone"
+            type="tel"
+            placeholder="0712345678"
+            value={telephone}
+            onChange={(e) => setTelephone(e.target.value)}
+          />
+          {errors.telephone && (
+            <p className="text-xs text-destructive">{errors.telephone}</p>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor="password">Password</Label>
+          <Input
+            id="password"
+            type="password"
+            placeholder="••••••••"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          {errors.password && (
+            <p className="text-xs text-destructive">{errors.password}</p>
+          )}
+        </div>
+
+        <Button
+          type="submit"
+          disabled={loading}
+          className="w-full uppercase tracking-widest"
+          style={{
+            background: "var(--gradient-primary)",
+            boxShadow: "var(--shadow-glow)",
+          }}
+        >
+          {loading ? "Signing In..." : "Sign In"}
+        </Button>
+      </form>
+
+      <div className="mt-6 space-y-2 text-center text-sm text-muted-foreground">
+        <p>
+          New Business or Actor account?{" "}
+          <Link
+            to="/person/signup"
+            className="font-semibold text-accent hover:underline"
           >
-            {loading ? "Sending The Code..." : "Send Sign In Code"}
-          </Button>
-        </form>
-      ) : (
-        <form onSubmit={confirmCode} className="space-y-5" noValidate>
-          <div className="space-y-2">
-            <Label htmlFor="otp">Sign in code</Label>
-            <Input
-              id="otp"
-              type="text"
-              inputMode="numeric"
-              placeholder="123456"
-              value={otp}
-              onChange={(e) => setOtp(e.target.value)}
-            />
-            <p className="text-xs text-muted-foreground">Sent to {email}. Expires in 10 minutes.</p>
-            {errors.otp && <p className="text-xs text-destructive">{errors.otp}</p>}
-          </div>
-
-          <Button
-            type="submit"
-            disabled={loading}
-            className="w-full uppercase tracking-widest"
-            style={{ background: "var(--gradient-primary)", boxShadow: "var(--shadow-glow)" }}
+            Register here
+          </Link>
+        </p>
+        <p>
+          Run a studio instead?{" "}
+          <Link
+            to="/signin"
+            className="font-semibold text-accent hover:underline"
           >
-            {loading ? "Checking The Code..." : "Enter The Garden"}
-          </Button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setStage("email");
-              setOtp("");
-            }}
-            className="w-full text-center text-sm text-muted-foreground hover:underline"
-          >
-            Use a different email
-          </button>
-        </form>
-      )}
-
-      <p className="mt-6 text-center text-sm text-muted-foreground">
-        Run a studio instead?{" "}
-        <Link to="/signin" className="font-semibold text-accent hover:underline">
-          Studio sign in
-        </Link>
-      </p>
+            Studio sign in
+          </Link>
+        </p>
+      </div>
       <Toaster richColors position="top-center" />
     </AuthShell>
   );

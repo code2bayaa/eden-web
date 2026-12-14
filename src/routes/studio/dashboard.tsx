@@ -1,4 +1,4 @@
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState, useEffect, useRef } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import {toast, Toaster} from "sonner"
@@ -6,6 +6,17 @@ import Select from 'react-select';
 import { joinMpesaRoom, newSocketKey } from "./../../lib/mpesaRoom";
 import { HomeLogo } from "./../../components/HomeLogo";
 import { WithdrawCard, type Payout } from "./../../components/WithdrawCard";
+import { detectPayModeFromPhone, payModeLabel } from "./../../lib/phoneCarrier";
+import { AnalyticsWorkspace } from "./../../components/AnalyticsWorkspace";
+import { VerificationWorkspace } from '#/components/VerificationWorkspace';
+import { PackagesWorkspace } from "./../../components/PackagesWorkspace";
+import { UploadJobCard, UploadProgressPanel } from "./../../components/UploadProgressTracker";
+import {
+  broadcastQueuedUploadJob,
+  buildOptimisticJob,
+  useUploadJobsPoller,
+} from "./../../lib/uploadPolling";
+// import { useNavigate, redirect  } from "@tanstack/react-router";
 import {
   BadgeDollarSign,
   CalendarDays,
@@ -24,6 +35,7 @@ import {
   Mail,
   MailOpen,
   Megaphone,
+  Minus,
   PlaySquare,
   Plus,
   Save,
@@ -41,7 +53,6 @@ import type { LucideIcon } from 'lucide-react'
 export const Route = createFileRoute('/studio/dashboard')({
   beforeLoad: async () => {
     const isLoggedIn = await Authentication()
-
     if (!isLoggedIn) {
       throw redirect({
         to: '/signin',
@@ -164,7 +175,7 @@ type CastFormSchema = {
   name:any
   email:any
   telephone:any
-  national_id:any
+  // national_id:any
   biography:any
   birth_date:any
   death_date:any
@@ -222,6 +233,7 @@ type FieldConfig = {
   title:string
   rows?: number
   checked?: boolean
+  accept?: string
 }
 
 type MediaRow = {
@@ -755,8 +767,8 @@ const personDataFields: FieldConfig[] = [
   { label: 'Nick Name', kind: 'text', title:"name", placeholder: 'Nick Name' },
   { label: 'Email', kind: 'text', title:"email", placeholder: 'Email' },
   { label: 'Telephone', kind: 'text', title:"telephone", placeholder: '254712345678' },
-  { label: 'National ID', kind: 'text', title:"national_id", placeholder: 'National ID' },
-  { label: 'Upload National ID', kind: 'file', title:"identification" },
+  // { label: 'National ID', kind: 'text', title:"national_id", placeholder: 'National ID' },
+  // { label: 'Upload National ID', kind: 'file', title:"identification" },
   { label: 'Biography', kind: 'textarea', title:"biography", placeholder: 'Person biography', rows: 5 },
   { label: 'Birth Date', kind: 'date', title:"birth_date", placeholder: '2023-01-01' },
   { label: 'Death Date', kind: 'date', title:"death_date", placeholder: '2023-01-01' },
@@ -795,9 +807,11 @@ const movieMediaFields: FieldConfig[] = [
   { label: 'Backdrop Upload', kind: 'file', title:"backdrop_path" },
   { label: 'Poster Upload', kind: 'file', title:"poster_path" },
   { label: 'Logo Upload(s)', kind: 'file', title:"logo" },
-  { label: 'Video Upload', kind: 'file', title:"video" },
+  { label: 'Video Upload', kind: 'file', title:"video", accept: "video/mp4,.mp4" },
   { label: 'Trailor Upload', kind: 'file', title:"trailor" },
-  { label: 'Mini Series Upload', kind: 'file', title:"mini_series" }
+  { label: 'Mini Series Upload', kind: 'file', title:"mini_series" },
+  { label: 'Subtitle Language', kind: 'select', title:"language", placeholder: 'English' },
+  { label: 'Subtitle Upload', kind: 'file', title:"subtitles", accept: ".vtt", note:"Upload one subtitle - Add more when editing" }
 ]
 
 const castCrewFields: FieldConfig[] = [
@@ -815,9 +829,11 @@ const movieEditMediaFields: FieldConfig[] = [
   { label: 'Backdrop Upload', kind: 'file', title:"backdrop_path" },
   { label: 'Poster Upload', kind: 'file', title:"poster_path" },
   { label: 'Logo Upload(s)', kind: 'file', title:"logo" },
-  { label: 'Video Upload', kind: 'file', title:"video" },
+  { label: 'Video Upload', kind: 'file', title:"video", accept: "video/mp4,.mp4" },
   { label: 'Trailor Upload', kind: 'file', title:"trailor" },
-  { label: 'Mini Series Upload', kind: 'file', title:"mini_series" }
+  { label: 'Mini Series Upload', kind: 'file', title:"mini_series" },
+  { label: 'Subtitle Language', kind: 'select', title:"language", placeholder: 'English' },
+  { label: 'Subtitle Upload', kind: 'file', title:"subtitles", accept: ".vtt", note:"Upload one subtitle - Add one and update as many as you want" }
 ]
 
 const tvMediaFields: FieldConfig[] = [
@@ -878,7 +894,9 @@ const episodeMediaFields: FieldConfig[] = [
   { label: 'Backdrop Upload', kind: 'file', title:"backdrop_path" },
   { label: 'Poster Upload', kind: 'file', title:"poster_path" },
   { label: 'Logo Upload(s)', kind: 'file', title:"logo" },
-  { label: 'Video Upload', kind: 'file', title:"video" },
+  { label: 'Video Upload', kind: 'file', title:"video", accept: "video/mp4,.mp4" },
+  { label: 'Subtitle Language', kind: 'select', title:"language", placeholder: 'English' },
+  { label: 'Subtitle Upload', kind: 'file', title:"subtitles", accept: ".vtt", note:"Upload one subtitle - Add more when editing" }
 ]
 
 const castCrewEpisodeFields: FieldConfig[] = [
@@ -892,7 +910,9 @@ const episodeEditMediaFields: FieldConfig[] = [
   { label: 'Backdrop Upload', kind: 'file', title:"backdrop_path" },
   { label: 'Poster Upload', kind: 'file', title:"poster_path" },
   { label: 'Logo Upload(s)', kind: 'file', title:"logo" },
-  { label: 'Video Upload', kind: 'file', title:"video" },
+  { label: 'Video Upload', kind: 'file', title:"video", accept: "video/mp4,.mp4" },
+  { label: 'Subtitle Language', kind: 'select', title:"language", placeholder: 'English' },
+  { label: 'Subtitle Upload', kind: 'file', title:"subtitles", accept: ".vtt", note:"Upload one subtitle - Add more when editing" }
 ]
 
 const tvDataFields: FieldConfig[] = [
@@ -918,11 +938,18 @@ const castCrewTvFields: FieldConfig[] = [
 
 //monetization gate - mirrors MONETIZATION in back-end/js/index.js. mini_series is a "more than"
 //rule, the rest are "at least" rules.
+//monetization limit handled by the month
+// const MONETIZATION = {
+//   media: 20,
+//   views: 10000,
+//   followers: 500,
+//   mini_series: 100,
+// }
 const MONETIZATION = {
-  media: 20,
+  media: 5,
   views: 10000,
-  followers: 500,
-  mini_series: 100,
+  followers: 100,
+  mini_series: 20
 }
 
 const verifyFields:FieldConfig[] = [
@@ -931,6 +958,7 @@ const verifyFields:FieldConfig[] = [
 ]
 
 function Dashboard() {
+  const navigate = useNavigate();
   const [activeSection, setActiveSection] = useState<SectionId>('profile')
   const [activeRoute, setActiveRoute] = useState('list')
   // const [selectedTv, setSelectedTv] = useState(null)
@@ -943,7 +971,14 @@ function Dashboard() {
   const [miniSeries, setMiniSeries] = useState<number>(0)
   const [miniSeriesPerson, setMiniSeriesPerson] = useState<number>(0)
   const [wallet, setWallet] = useState<number>(0)
-  const [payout, setPayout] = useState<Payout>({ phone: "", min: 100, withdrawals: [], monetized: false })
+  const [total, setTotal] = useState<number>(0)
+  const [payout, setPayout] = useState<Payout>({ 
+    phone: "", 
+    min: 100, 
+    withdrawals: [],
+    monetized: false,
+    verified:false 
+  })
   const [sections, setSections] = useState<SectionConfig[]>([
     {
       id: 'profile',
@@ -952,7 +987,10 @@ function Dashboard() {
       icon: Wallet,
       routes: [
         { id: 'account', label: 'Studio profile', description: 'Studio image, wallet and withdraw' },
-        { id: 'monetization', label: 'Monetization', description: 'Rules, packages and qualification' },
+        { id: 'monetization', label: 'Monetization', description: 'Rules and monthly qualification' },
+        { id: 'packages', label: 'Packages', description: 'To gain advantage and advertise studio media and market it to specific regions' },
+        { id: 'analytics', label: 'Analytics', description: 'Uploads, views, followers and mini series trends' }, // ← new
+        { id: 'verification', label: 'Verification', description: 'Verify email and telephone' }
       ],
     },
     {
@@ -1030,7 +1068,7 @@ function Dashboard() {
     {
       id: 'department',
       label: 'Department',
-      eyebrow: 'Asset uploads',
+      eyebrow: 'Roles & Jobs',
       icon: Tags,
       routes: [{ id: 'manage', label: 'Insert departments', description: 'Create person departments' }],
     },
@@ -1075,23 +1113,50 @@ function Dashboard() {
       const {status, data} = await res.json()
       // console.log(message,"message")
       if(status){
-        setMedia(data.media)
-        setViews(data.views)
-        setFollowers(data.followers)
-        setMiniSeries(data.mini_series || 0)
-        setMiniSeriesPerson(data.mini_series_person || 0)
-        const amount = data.wallet.reduce((a: number,b : any) => {
+        setMedia(data.qualification?.media?.value ?? data.media ?? 0)
+        setViews(data.qualification?.views?.value ?? data.views ?? 0)
+        setFollowers(data.qualification?.followers?.value ?? data.followers ?? 0)
+        setMiniSeries(data.qualification?.mini_series?.value ?? data.mini_series ?? 0)
+        setMiniSeriesPerson(data.qualification?.mini_series_person?.value ?? data.mini_series_person ?? 0)
+        // const amount = data.wallet.reduce((a: number,b : any) => {
+        //   const sum = a + (b.amount || 0)
+        //   return sum
+        // },0)
+        
+        const monthly_amount = data.monthly_amount.reduce((a: number,b : any) => {
           const sum = a + (b.amount || 0)
           return sum
         },0)
         //balance nets off withdrawals; older APIs only sent the wallet rows
-        setWallet(typeof data.balance === "number" ? data.balance : amount)
-        setPayout({ phone: data.payout_phone || "", min: data.min_withdrawal || 100, withdrawals: data.withdrawals || [], monetized: !!data.monetized, earnings: data.earnings || {} })
+        // setWallet(typeof data.balance === "number" ? data.balance : amount)
+        //monthly amount acrued
+        setWallet(monthly_amount)
+        setTotal(data?.wallet)
+        setPayout({ 
+          phone: data.payout_phone || "", 
+          mode: data.payout_mode || detectPayModeFromPhone(data.payout_phone),
+          min: data.min_withdrawal || 100, 
+          withdrawals: data.withdrawals || [], 
+          monetized: !!data.monetized, 
+          earnings: data.earnings || {},
+          schedule: data.monetization_schedule || { constant_date: 4, probation_days: 5 },
+          verified:data.verified || false 
+        })
       }
 
     })()
   },[])
 
+
+  const studioUploads = useUploadJobsPoller({
+    mode: 'studio',
+    onJobCompleted: (job) => {
+      toast.success(`${job.entity_type} media uploaded`)
+    },
+    onJobFailed: (job) => {
+      toast.error(job.error || `${job.entity_type} media upload failed`)
+    },
+  })
 
   const currentSection = useMemo(
     () => sections.find((section) => section.id === activeSection) ?? sections[0],
@@ -1104,6 +1169,41 @@ function Dashboard() {
     const nextSection = sections.find((section) => section.id === sectionId) ?? sections[0]
     setActiveSection(sectionId)
     setActiveRoute(nextSection.routes[0].id)
+  }
+
+  const signOut = async() => {
+    try{
+      const res = await fetch(
+        `${
+          import.meta.env.VITE_ENVIRONMENT === 'development'
+            ? import.meta.env.VITE_STUDIO_SIGN_OUT
+            : import.meta.env.VITE_STUDIO_SIGN_OUT_LIVE
+        }`,
+        {
+          method: 'GET',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': import.meta.env.VITE_API_KEY,
+          },
+        },
+      )
+
+      const { status } = await res.json()
+
+      if(status === true){
+        toast.success("Signed Out")
+        setTimeout(() => {
+          navigate({
+            to:"/signin"
+          })
+        },2000)
+
+        return
+      }
+    }catch(error){
+      console.log(error,"error")
+    }
   }
 
   return (
@@ -1142,13 +1242,29 @@ function Dashboard() {
                   <Plus className="size-4" />
                   {primaryRoute.id === 'upload' ? 'New Entry' : primaryRoute.label}
                 </button>
+                <button
+                  type="button"
+                  onClick={signOut}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-clay-500 px-4 text-sm font-bold text-white shadow-[0_10px_30px_-15px_rgba(217,125,90,0.9)] transition hover:bg-clay-400"
+                >
+                  <Minus className="size-4" />
+                  SignOut
+                </button>
               </div>
             </div>
           </header>
 
           <div className="space-y-5 px-4 py-5 lg:px-6">
-            <MetricStrip media={media} views={views} followers={followers} miniSeries={miniSeries} wallet={wallet} />
+            <MetricStrip media={media} views={views}
+              followers={followers}
+              total={total}
+              miniSeries={miniSeries} wallet={wallet} />
             <SectionTabs section={currentSection} activeRoute={activeRoute} onRouteChange={setActiveRoute} />
+            <UploadProgressPanel
+              jobs={studioUploads.jobs}
+              title="Studio Media Upload Progress"
+              onDismiss={studioUploads.dismissJob}
+            />
             {renderWorkspace({
               activeSection,
               activeRoute,
@@ -1157,8 +1273,10 @@ function Dashboard() {
               // setSelectedTv,
               // selectedSeason,
               // setSelectedSeason,
+              total,
               wallet,
               setWallet,
+              setTotal,
               payout,
               setPayout,
               media,
@@ -1185,8 +1303,10 @@ function renderWorkspace(props: {
   // setSelectedTv: Dispatch<SetStateAction<string>>
   // selectedSeason: string
   // setSelectedSeason: Dispatch<SetStateAction<string>>,
+  total:number,
   wallet:number,
   setWallet: Dispatch<SetStateAction<number>>,
+  setTotal: Dispatch<SetStateAction<number>>,
   payout: Payout,
   setPayout: Dispatch<SetStateAction<Payout>>,
   media:number,
@@ -1242,7 +1362,7 @@ function renderWorkspace(props: {
     // case 'miniSeries':
     //   return <MiniSeriesWorkspace {...baseProps} />
     case 'profile':
-      return <ProfileWorkspace routeId={props.activeRoute} wallet={props.wallet} setWallet={props.setWallet} payout={props.payout} setPayout={props.setPayout} media={props.media} views={props.views} followers={props.followers} miniSeries={props.miniSeries} miniSeriesPerson={props.miniSeriesPerson}  />
+      return <ProfileWorkspace routeId={props.activeRoute} total={props.total} wallet={props.wallet} setTotal={props.setTotal} setWallet={props.setWallet} payout={props.payout} setPayout={props.setPayout} media={props.media} views={props.views} followers={props.followers} miniSeries={props.miniSeries} miniSeriesPerson={props.miniSeriesPerson}  />
     default:
       return null
   }
@@ -1339,13 +1459,15 @@ function MetricStrip({
   views,
   followers,
   miniSeries,
-  wallet
+  wallet,
+  total
 }:{
   media:number,
   views:number,
   followers:number,
   miniSeries:number,
-  wallet:number
+  wallet:number,
+  total:number
 }) {
 
   //progress is capped at 100 so a studio past a gate does not overflow the bar
@@ -1356,11 +1478,10 @@ function MetricStrip({
     { label: 'Total views', value: views, target: `${MONETIZATION.views.toLocaleString()} required`, progress: share(views, MONETIZATION.views), icon: CalendarDays },
     { label: 'Followers', value: followers, target: `${MONETIZATION.followers} required`, progress: share(followers, MONETIZATION.followers), icon: UsersRound },
     { label: 'Mini series', value: miniSeries, target: `more than ${MONETIZATION.mini_series} required`, progress: share(miniSeries, MONETIZATION.mini_series + 1), icon: PlaySquare },
-    { label: 'Wallet', value: `KES ${wallet}`, target: 'Maximum account holds 30K', progress: share(wallet, 30000), icon: BadgeDollarSign },
   ]
 
   return (
-    <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+    <section className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
       {metrics.map((metric,index) => {
         const Icon = metric.icon
         return (
@@ -1412,7 +1533,8 @@ function MoviesWorkspace({ routeId, onRouteChange, setSections, sections }: Work
         { defaultValue: sections[1].routes[2].data.original_title, label: 'Original title', kind: 'text', title:"original_title", placeholder: 'Young Forces' },
         { defaultValue: sections[1].routes[2].data.title, label: 'Title', kind: 'text', title:"title", placeholder: 'Yung Forces' },
         { defaultValue: sections[1].routes[2].data.release_date, label: 'Release date', kind: 'date', title:"release_date", placeholder: '2013-01-01' },
-        { defaultValue:sections[1].routes[2].data.overview, label: 'Overview', kind: 'textarea', title:"overview", placeholder: 'Movie description', rows: 5 },  
+        { defaultValue:sections[1].routes[2].data.overview, label: 'Overview', kind: 'textarea', title:"overview", placeholder: 'Movie description', rows: 5 },
+        { defaultValue: sections[1].routes[2].data.language, label: 'Region', kind: 'select', title:"region", placeholder: 'English' },  
       ]
 
       // console.log("edit fields",editData)
@@ -2286,9 +2408,10 @@ function PersonWorkspace({ routeId, onRouteChange, setSections, sections }: Work
 //   )
 // }
 
-function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media, views, followers, miniSeries, miniSeriesPerson  }: { routeId: string, wallet: number, setWallet: Dispatch<SetStateAction<number>>, payout: Payout, setPayout: Dispatch<SetStateAction<Payout>>, media:number, views:number, followers:number, miniSeries:number, miniSeriesPerson:number }) {
+function ProfileWorkspace({ routeId, total, wallet, setWallet, setTotal, payout, setPayout, media, views, followers, miniSeries, miniSeriesPerson  }: { routeId: string, total:number, wallet: number, setWallet: Dispatch<SetStateAction<number>>, setTotal: Dispatch<SetStateAction<number>>, payout: Payout, setPayout: Dispatch<SetStateAction<Payout>>, media:number, views:number, followers:number, miniSeries:number, miniSeriesPerson:number }) {
   const [name, setName] = useState(null)
   const [image, setImage] = useState<null | String>(null)
+  const [verified, setVerified] = useState<boolean>(false)
 
   const imageRef = useRef<any>(null)
 
@@ -2316,6 +2439,9 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
       if(status){
         setName(data?.name)
         const extra = JSON.parse(data.platform)
+        if(extra?.telephone_verified === true && extra?.email_verified === true){
+          setVerified(true)
+        }
         if(extra.hasOwnProperty("image")){
           
           const res = await fetch(
@@ -2332,8 +2458,10 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
               },
             },
           )
-          const blob = await res.blob()
-          setImage(() => URL.createObjectURL(blob))
+          if (res.ok) {
+            const blob = await res.blob()
+            setImage(() => URL.createObjectURL(blob))
+          }
         }
       }
     })()
@@ -2379,13 +2507,21 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
 
       )
 
-      const {status, message, error} = await res.json()
+      const payload = await res.json()
+      const {status, message, error} = payload
 
       if(status){
-        toast.success(message)
+        if (payload?.upload_id) {
+          broadcastQueuedUploadJob('studio', {
+            ...payload,
+            entity_type: 'studio_image',
+            action: 'upload',
+          })
+        }
+        toast.success(payload?.queued ? 'Image queued — waiting upload...' : message)
         return
       }
-      toast.error(error)
+      toast.error(error || message || 'Upload failed')
     }catch(error){
       console.log(error,"error")
       toast.error("error")
@@ -2398,6 +2534,10 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
       views >= MONETIZATION.views &&
       followers >= MONETIZATION.followers &&
       miniSeries > MONETIZATION.mini_series
+    const activePayMode = payout.mode || detectPayModeFromPhone(payout.phone)
+    const activePayLabel = payModeLabel(activePayMode)
+    const constantDate = payout.schedule?.constant_date ?? 4
+    const probationDays = payout.schedule?.probation_days ?? 5
 
     return (
       <section className="grid gap-4 xl:grid-cols-[1fr_1fr]">
@@ -2407,29 +2547,61 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
               <BadgeDollarSign className="size-5" />
             </span>
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Viewer credit</p>
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Monthly credit-ratio pool</p>
               <h2 className="text-lg font-semibold text-white">How the studio earns</h2>
             </div>
           </div>
-          <div className="mt-5 grid gap-3">
-            {/* rates live in movies/back-end/user/credits/earnings.js; earned = this studio's wallet rows by source */}
+ {/*         <div className="mt-5 grid gap-3">
+            {/* Monthly credit-sum ratio distribution defined in docs/monetization.txt and movies/back-end/payment/settlement.js 
             {[
-              ['paid', 'Subscription views', 'KES 2 per view paid with bought credits'],
-              ['ad', 'Google ad credit', 'KES 200 per 1,000 ad views behind a view'],
-              ['ukoshop', 'UKOshop ad credit', 'KES 200 per 1,000 ad views behind a view'],
-              ['free', 'Free views', 'KES 0 - signup / monthly credits and signed-out viewers; counted, not paid'],
+              [
+                'paid',
+                'Subscription (Paid)',
+                'Movies/episodes split 3 (UKO) : 2 (Studio) — e.g. 50 credits → UKO 30, Studio 20; offline download shares 30% Studio. Paid monthly on day ' + constantDate + ' by credit-sum ratio of total paid subscription earnings.',
+              ],
+              [
+                'ad',
+                'Google Ads',
+                'AdSense GPT reward on web (5 videos = 50 credits) & AdMob reward on mobile. Credits split 3 (UKO) : 2 (Studio); offline download shares 30% Studio. Distributed monthly on day ' + constantDate + ' by credit-sum ratio of Google Ads earnings.',
+              ],
+              [
+                'ukoshop',
+                'UKOshop Ads',
+                'Credits split 3 (UKO) : 2 (Studio) on movies/episodes and 30% Studio on offline download shares. Distributed monthly on day ' + constantDate + ' by credit-sum ratio of UKOshop ad earnings sent to UKO movies.',
+              ],
+              [
+                'free',
+                'Free views',
+                'KES 0 — signup, monthly, feedback & gift credits and signed-out viewers; counted toward views, not paid.',
+              ],
             ].map(([key, label, value]) => (
               <div key={key} className="flex items-center justify-between gap-3 border-b border-white/10 pb-3 last:border-b-0 last:pb-0">
                 <span>
                   <span className="block text-sm font-medium text-sand-100/70">{label}</span>
                   <span className="block text-xs text-sand-100/42">{value}</span>
                 </span>
-                <span className="text-right text-sm font-semibold text-white">
-                  KES {payout.earnings?.[key]?.amount ?? 0}
-                  <span className="block text-xs font-normal text-sand-100/42">{payout.earnings?.[key]?.views ?? 0} views</span>
+                <span className="shrink-0 text-right text-sm font-semibold text-white">
+                  KES {(payout.earnings?.[key]?.amount ?? 0).toFixed(2)}
+                  <span className="block text-xs font-normal text-sand-100/42">
+                    {Math.round(payout.earnings?.[key]?.views ?? 0).toLocaleString()} views · {Math.round(payout.earnings?.[key]?.credits ?? 0).toLocaleString()} credits
+                  </span>
                 </span>
               </div>
             ))}
+          </div>
+          */}
+          <div className="mt-4 rounded-md border border-white/10 bg-[#111317] p-3 text-xs text-sand-100/55 space-y-1">
+            <p>
+              Monthly earnings start as <span className="font-semibold text-white">passive</span> on settlement day {constantDate} and switch to{' '}
+              <span className="font-semibold text-teal-200">active</span> once monthly targets are met. Unmet earnings have a{' '}
+              <span className="font-semibold text-white">{probationDays}-day probation</span> before transferring to UKO.
+            </p>
+            <p>On the paid date. Earnings are distributed evenly based on credits acrued by your media</p>
+            <p>Credits come from ukoshop ads . google ads . subscriptions . free (gifts | refill)</p>
+            <p>
+              Active payouts are sent via <span className="font-semibold text-teal-200">{activePayLabel}</span>
+              based on your active telephone number (M-PESA for Safaricom, Airtel Money for Airtel).
+            </p>
           </div>
         </div>
 
@@ -2440,7 +2612,7 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
             </span>
             <div>
               <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Qualification</p>
-              <h2 className="text-lg font-semibold text-white">Monetization status</h2>
+              <h2 className="text-lg font-semibold text-white">Monthly Monetization Status</h2>
             </div>
           </div>
           <div className="mt-5 space-y-3">
@@ -2473,12 +2645,12 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
           ) : null}
           <p className="mt-4 text-xs text-sand-100/42">
             {monetized
-              ? 'Monetization is on. Credit accrues on every view and the wallet can be withdrawn to M-PESA.'
-              : 'Monetization turns on by itself once every rule above passes - there is no deposit or activation fee. Until then credit does not accrue and the wallet cannot be withdrawn.'}
+              ? `Monetization is on. Monthly credit-ratio earnings activate automatically and can be withdrawn via ${activePayLabel} (M-PESA or Airtel Money depending on your active telephone number).`
+              : `Monthly monetization targets turn on by themselves once every rule above passes - resets every month - there is no deposit or activation fee. Unmet passive earnings have a ${probationDays}-day probation after day ${constantDate} before moving to UKO admin grant.`}
           </p>
         </div>
 
-        <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5 xl:col-span-2">
+    {/*    <div className="rounded-lg border border-white/10 bg-white/[0.035] p-5 xl:col-span-2">
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-clay-400">Studio packages</p>
@@ -2488,7 +2660,7 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
             {/* <button type="button" className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-white/10 px-3 text-sm text-white hover:bg-white/[0.06]">
               <Plus className="size-4" />
               Add package
-            </button> */}
+            </button> 
           </div>
           <div className="grid gap-3 md:grid-cols-3">
             {['Starter Upload', 'Premiere Boost', 'Celebrity Shelf'].map((name, index) => (
@@ -2501,11 +2673,18 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
               </article>
             ))}
           </div>
-        </div>
+        </div>*/}
       </section>
     )
   }
 
+  if (routeId === 'packages') return <PackagesWorkspace />
+
+  if (routeId === 'verification') return <VerificationWorkspace />
+
+  if (routeId === 'analytics') {
+    return <AnalyticsWorkspace />;
+  }
 
   return (
     <section className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
@@ -2530,7 +2709,7 @@ function ProfileWorkspace({ routeId, wallet, setWallet, payout, setPayout, media
         </div>
       </div>
 
-      <WithdrawCard wallet={wallet} setWallet={setWallet} payout={payout} setPayout={setPayout} />
+      <WithdrawCard total={total} wallet={wallet} verified={verified} setTotal={setTotal} payout={payout} setPayout={setPayout} />
     </section>
   )
 }
@@ -2722,29 +2901,42 @@ const POSTER = ({image}:{image:string}) => {
   const [poster, setPoster] = useState<string | null>(null)
   // console.log(image, "poster image")
   useEffect(() => {
-    (async() => {
-      const res = await fetch(
-        `${
-          import.meta.env.VITE_ENVIRONMENT === 'development'
-            ? import.meta.env.VITE_POSTER
-            : import.meta.env.VITE_POSTER_LIVE
-        }`,
-        {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'x-api-key': import.meta.env.VITE_API_KEY,
-            'Content-Type': 'application/json',
+    if (!image) return
+    let mounted = true
+    let objectUrl: string | null = null
+    ;(async() => {
+      try {
+        const res = await fetch(
+          `${
+            import.meta.env.VITE_ENVIRONMENT === 'development'
+              ? import.meta.env.VITE_POSTER
+              : import.meta.env.VITE_POSTER_LIVE
+          }`,
+          {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'x-api-key': import.meta.env.VITE_API_KEY,
+              'Content-Type': 'application/json',
+            },
+            body:JSON.stringify({
+              image
+            })
           },
-          body:JSON.stringify({
-            image
-          })
-        },
-      )
-      const blob = await res.blob()
-      setPoster(URL.createObjectURL(blob))
+        )
+        if (!res.ok || !mounted) return
+        const blob = await res.blob()
+        objectUrl = URL.createObjectURL(blob)
+        if (mounted) setPoster(objectUrl)
+      } catch {
+        // ignore poster load failure
+      }
     })()
-  },[])
+    return () => {
+      mounted = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  },[image])
 
   return (
     <>
@@ -3037,7 +3229,7 @@ function FormSection({
   const nickNameFound = fields.find(field => field.title === "name" && field.defaultValue)
   const emailFound = fields.find(field => field.title === "email" && field.defaultValue)
   const telephoneFound = fields.find(field => field.title === "telephone" && field.defaultValue)
-  const nationalIDFound = fields.find(field => field.title === "national_id" && field.defaultValue)
+  // const nationalIDFound = fields.find(field => field.title === "national_id" && field.defaultValue)
   const biographyFound = fields.find(field => field.title === "biography" && field.defaultValue)
   const birthDateFound = fields.find(field => field.title === "birth_date" && field.defaultValue)
   const deathDateFound = fields.find(field => field.title === "death_date" && field.defaultValue)
@@ -3050,7 +3242,7 @@ function FormSection({
     name:nickNameFound && nickNameFound.defaultValue || "",
     email:emailFound && emailFound.defaultValue || "",
     telephone:telephoneFound && telephoneFound.defaultValue || "",
-    national_id:nationalIDFound && nationalIDFound.defaultValue || 0,
+    // national_id:nationalIDFound && nationalIDFound.defaultValue || 0,
     biography:biographyFound && biographyFound.defaultValue || "",
     birth_date:birthDateFound && birthDateFound.defaultValue || "",
     death_date:deathDateFound && deathDateFound.defaultValue || "",
@@ -3117,12 +3309,50 @@ function FormSection({
 
   const [disbled,setDisabled] = useState<boolean>(false)
 
+  // Track background uploads initiated from this form inline + broadcast to dashboard tracker
+  const formUploadPoller = useUploadJobsPoller({
+    mode: 'studio',
+    autoLoad: false,
+    listenBroadcast: false,
+  })
+
   // const [formData,setFormData] = useState<FormData>(new FormData())
-  const formData = new FormData()
+  const formDataRef = useRef<FormData>(new FormData())
+  const formData = formDataRef.current
+
+  const registerQueuedUpload = (payload: any, fallbackEntityType?: string, fallbackAction?: 'upload' | 'update') => {
+    if (payload?.upload_id) {
+      const inferredEntity =
+        upload.startsWith('tv-') ? 'tv' :
+        upload.startsWith('season-') ? 'season' :
+        upload.startsWith('episode-') ? 'episode' :
+        upload.startsWith('person-') ? 'person' :
+        fallbackEntityType || 'movie'
+      const inferredAction: 'upload' | 'update' =
+        upload.includes('edit') ? 'update' : fallbackAction || 'upload'
+      const entityId = Number(formData.get('id') || client || 0)
+      const job = buildOptimisticJob('studio', {
+        ...payload,
+        entity_type: inferredEntity,
+        entity_id: entityId,
+        action: inferredAction,
+      })
+      formUploadPoller.trackJob(job)
+      broadcastQueuedUploadJob('studio', {
+        ...payload,
+        entity_type: inferredEntity,
+        entity_id: entityId,
+        action: inferredAction,
+      })
+      toast.success('Upload queued — waiting upload...')
+      return true
+    }
+    return false
+  }
 
   const appendForms = (key:string,value:any) => {
-    // console.log(key,value,"key value")
-    formData.append(key,value)
+    console.log(key,value,"key value")
+    formData.set(key,value)
     // console.log(formData.get(key),"form data")
   }
 
@@ -3187,6 +3417,8 @@ function FormSection({
           toast.error(message)
         }
       }else if(upload === "media"){
+        // console.log(formData.entries(),"form data")
+        // return
         if(!formData.has("mini_series") || !formData.has("trailor") || !formData.has("video") || !formData.has("backdrop_path") || !formData.has("poster_path") || !formData.has("logo")){
           toast.error("Upload all fields")
           setDisabled(false)
@@ -3200,6 +3432,14 @@ function FormSection({
           return
         }
 
+        if(formData.has("subtitles")){
+          if(!formData.has("language")){
+            toast.error("select subtitle language")
+            setDisabled(false)
+            return
+          }
+        }
+
         const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_MOVIE_MEDIA: import.meta.env.VITE_MOVIE_MEDIA_LIVE}`,{
           method:"POST",
           credentials: "include",
@@ -3210,11 +3450,12 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
 
         setDisabled(false)
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload, 'movie', 'upload')) toast.success(message)
         }else if(error){
           toast.error("could not upload. Try again later")
         }else{
@@ -3292,6 +3533,11 @@ function FormSection({
       }else if(upload === "edit-media"){
         formData.append("id",String(client))
 
+        if(formData.has("subtitles")){
+          if(!formData.has("language")){
+            toast.error("choose language first")
+          }
+        }
         const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_MOVIE_MEDIA_UPDATE: import.meta.env.VITE_MOVIE_MEDIA_UPDATE_LIVE}`,{
           method:"POST",
           credentials: "include",
@@ -3302,13 +3548,14 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
         setDisabled(false)
 
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload, 'movie', 'update')) toast.success(message)
         }else if(error){
-          toast.error("could not edit. Try again later")
+          toast.error("could not edit. Try again later: " + error)
         }else{
           toast.error(message)
         }        
@@ -3436,11 +3683,13 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
 
+        console.log(error,":error",message,":message")
         setDisabled(false)
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload, 'tv', 'upload')) toast.success(message)
         }else if(error){
           toast.error("could not upload. Try again later")
         }else{
@@ -3486,11 +3735,12 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
         setDisabled(false)
 
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload)) toast.success(message)
         }else if(error){
           toast.error("could not edit. Try again later")
         }else{
@@ -3615,11 +3865,12 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
 
         setDisabled(false)
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload, 'movie', 'upload')) toast.success(message)
         }else if(error){
           toast.error("could not upload. Try again later")
         }else{
@@ -3662,11 +3913,12 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
         setDisabled(false)
 
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload)) toast.success(message)
         }else if(error){
           toast.error("could not edit. Try again later")
         }else{
@@ -3789,6 +4041,14 @@ function FormSection({
           return
         }
 
+        if(formData.has("subtitles")){
+          if(!formData.has("language")){
+            toast.error("Select language")
+            setDisabled(false)
+            return
+          }
+        }
+
         const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_EPISODE_MEDIA: import.meta.env.VITE_EPISODE_MEDIA_LIVE}`,{
           method:"POST",
           credentials: "include",
@@ -3799,11 +4059,12 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
 
         setDisabled(false)
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload, 'movie', 'upload')) toast.success(message)
         }else if(error){
           toast.error("could not upload. Try again later")
         }else{
@@ -3835,7 +4096,13 @@ function FormSection({
         }         
       }else if(upload === "episode-edit-media"){
         formData.append("id",String(client))
-
+        if(formData.has("subtitles")){
+          if(!formData.has("language")){
+            toast.error("Select language")
+            setDisabled(false)
+            return
+          }
+        }
         const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_EPISODE_MEDIA_UPDATE: import.meta.env.VITE_EPISODE_MEDIA_UPDATE_LIVE}`,{
           method:"POST",
           credentials: "include",
@@ -3846,11 +4113,12 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
         setDisabled(false)
 
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload)) toast.success(message)
         }else if(error){
           toast.error("could not edit. Try again later")
         }else{
@@ -3874,10 +4142,6 @@ function FormSection({
           toast.error("Telephone must be filled")
           setDisabled(false)
           return
-        }else if(castForm.national_id === 0){
-          toast.error("National ID Must Be Filled")
-          setDisabled(false)
-          return
         }else if(castForm.biography === ""){
           toast.error("Biography must be filled")
           setDisabled(false)
@@ -3894,17 +4158,18 @@ function FormSection({
           toast.error("Select Department")
           setDisabled(false)
           return
-        }else if(!formData.has("identification")){
-          toast.error("upload valid ID")
-          setDisabled(false)
-          return
         }
+        // else if(!formData.has("identification")){
+        //   toast.error("upload valid ID")
+        //   setDisabled(false)
+        //   return
+        // }
 
         formData.append("original_name",castForm?.original_name)
         formData.append("name",castForm?.name)
         formData.append("email",castForm?.email)
         formData.append("telephone",castForm?.telephone)
-        formData.append("national_id",String(castForm?.national_id))
+        // formData.append("national_id",String(castForm?.national_id))
         formData.append("biography",castForm?.biography)
         formData.append("birth_date",castForm?.birth_date)
         formData.append("death_date","")
@@ -3957,11 +4222,12 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
 
         setDisabled(false)
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload, 'movie', 'upload')) toast.success(message)
         }else if(error){
           toast.error("could not upload. Try again later")
         }else{
@@ -4006,11 +4272,12 @@ function FormSection({
           body:formData
         });  
         
-        const {status, message, error} = await res.json()
+        const payload = await res.json()
+        const {status, message, error} = payload
         setDisabled(false)
 
         if(status){
-          toast.success(message)
+          if (!registerQueuedUpload(payload)) toast.success(message)
         }else if(error){
           toast.error("could not edit. Try again later")
         }else{
@@ -4158,6 +4425,7 @@ function FormSection({
       // }
     }catch(error){
       console.log(error,"error")
+      setDisabled(false)
       toast.error("Kindly retry")
     }
   }
@@ -4188,6 +4456,17 @@ function FormSection({
           </button>
         )
       }
+      {formUploadPoller.jobs.length > 0 && (
+        <div className="mt-4 grid gap-3">
+          {formUploadPoller.jobs.slice(0, 3).map((job) => (
+            <UploadJobCard
+              key={job.id}
+              job={job}
+              onDismiss={formUploadPoller.dismissJob}
+            />
+          ))}
+        </div>
+      )}
     </form>
   )
 }
@@ -4236,8 +4515,10 @@ function FieldControl({ setLanguageForm, client, setCastForm, setDepartmentForm,
     otp:"",
     code:""
   })
-  //for mpesa
+  //for mpesa / airtel
   const [code, setCode] = useState<string>("")
+  const [payMode, setPayMode] = useState<"mpesa" | "airtel">("mpesa")
+  const [airtelPhone, setAirtelPhone] = useState<string>("")
 
   const verify = async(e:any) => {
     e.preventDefault()
@@ -4277,14 +4558,18 @@ function FieldControl({ setLanguageForm, client, setCastForm, setDepartmentForm,
         setVerifyLabel("Click To Send OTP")
         return
       }else if(verifyLabel === "Click To Send Code"){
-        setVerifyLabel("sending mpesa code...")
+        const modeLabel = payMode === "airtel" ? "Airtel Money" : "M-PESA"
+        setVerifyLabel(`sending ${payMode} code...`)
         const socketKey = newSocketKey()
+        const bodyPayload: Record<string, unknown> = {
+          id: client,
+          socket_key: socketKey,
+          mode: payMode,
+        }
+        if (payMode === "airtel" && airtelPhone.trim()) bodyPayload.telephone = airtelPhone.trim()
         const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_VERIFY_TELEPHONE : import.meta.env.VITE_VERIFY_TELEPHONE_LIVE}`,{
           method:"POST",
-          body : JSON.stringify({
-            id:client,
-            socket_key:socketKey
-          }),
+          body : JSON.stringify(bodyPayload),
           'credentials':"include",
           headers: {
             'Content-Type': 'application/json', // Indicates the body is JSON
@@ -4292,29 +4577,31 @@ function FieldControl({ setLanguageForm, client, setCastForm, setDepartmentForm,
           },
         });
 
-        const {status, message, error, merchant, email, sockets_url} = await res.json()
+        const {status, message, error, merchant, sig, email, sockets_url} = await res.json()
 
         if(status){
-          // console.log("code sent")
-          toast.success(message)
+          toast.success(message || `${modeLabel} prompt sent`)
           try{
-            //signed room "<MerchantRequestID>$<key>" - the API still checks the payment with Safaricom on confirm
-            const leave = joinMpesaRoom(sockets_url, merchant, socketKey, async(data:any) => {
-              //check if payment was cancelled
-              if(data.ResultCode !== 0){
+            //signed room "<MerchantRequestID>$<key>" - the API still checks the payment on confirm
+            const leave = joinMpesaRoom(sockets_url, merchant, socketKey, sig, async(data:any) => {
+              if(data.ResultCode !== 0 && data.ResultCode !== undefined){
                 toast.error("transaction canceled")
                 leave();
                 return null
               }
               leave()
-              setCode(data?.MerchantRequestID)
+              setCode(data?.MerchantRequestID || merchant)
               const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_PAYMENT : import.meta.env.VITE_PAYMENT_LIVE}`,{
                 method:"POST",
                 credentials: "include",
                 body : JSON.stringify({
                   data: {...data, purpose:"verify person"},
                   email,
-                  type:"mpesa"
+                  type: payMode,
+                  mode: payMode,
+                  amount: 50,
+                  currency: "KES",
+                  ref: data?.CheckoutRequestID || data?.MerchantRequestID || merchant,
                 }),
                 headers: {
                   'Content-Type': 'application/json', // Indicates the body is JSON
@@ -4461,6 +4748,36 @@ function FieldControl({ setLanguageForm, client, setCastForm, setDepartmentForm,
       {
         upload == "verify-code" && (
           <>
+            {field.title === "code" && (
+              <div className="mt-3 space-y-2">
+                <div className="flex gap-2">
+                  {(["mpesa", "airtel"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => setPayMode(m)}
+                      className={`flex-1 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                        payMode === m
+                          ? "border-teal-300/60 bg-teal-300/15 text-teal-100"
+                          : "border-white/10 bg-transparent text-sand-100/60 hover:bg-white/[0.04]"
+                      }`}
+                    >
+                      {m === "airtel" ? "Airtel Money" : "M-PESA"}
+                    </button>
+                  ))}
+                </div>
+                {payMode === "airtel" && (
+                  <input
+                    type="tel"
+                    placeholder="Airtel phone (optional, e.g. 2547xxxxxxxx)"
+                    value={airtelPhone}
+                    onChange={(e) => setAirtelPhone(e.target.value)}
+                    className={inputClass}
+                  />
+                )}
+              </div>
+            )}
             <button
               type="button"
               disabled={disabled}
@@ -4762,7 +5079,7 @@ function renderFieldInput(setLanguageForm:React.Dispatch<React.SetStateAction<La
             setOptions(null)
           }             
         }else if(field.title === "person"){
-          //GET /people - persons created by any eden studio (POST /people is this studio's own paged list)
+          //GET /people - all persons from person db (POST /people is this studio's own paged list)
           const res = await fetch(`${import.meta.env.VITE_ENVIRONMENT === "development" ? import.meta.env.VITE_FETCH_PEOPLE: import.meta.env.VITE_FETCH_PEOPLE_LIVE}`,{
             method:"GET",
             credentials: "include",
@@ -4775,7 +5092,7 @@ function renderFieldInput(setLanguageForm:React.Dispatch<React.SetStateAction<La
 
           if(status){
             // console.log(data,"follow person data")
-            const peopleData = data.map(({data,id}:{data:string,id:number}) => ({person_id:id,...JSON.parse(data)})).map(({person_id,name}:{person_id:number,name:string}) => ({value:person_id,label:name}))
+            const peopleData = data.map(({data,id}:{data:string,id:number}) => ({person_id:id,...JSON.parse(data)})).map(({person_id,name,original_name}:{person_id:number,name?:string,original_name?:string}) => ({value:person_id,label:(name || original_name || "Unknown") + " | " + person_id}))
             // console.log(peopleData, "person id")
             setOptions(peopleData)
           }else{
@@ -4812,7 +5129,7 @@ function renderFieldInput(setLanguageForm:React.Dispatch<React.SetStateAction<La
 
           if(status){
             // console.log(data,"follow person data")
-            const peopleData = data.map(({person_id,name,original_name}:{person_id:number,name:string,original_name:string}) => ({value:person_id,label:name + " | " + original_name}))
+            const peopleData = data.map(({person_id,name,original_name}:{person_id:number,name:string,original_name:string}) => ({value:person_id,label:name + " | " + original_name + " | " + person_id}))
             // console.log(peopleData, "person id")
             setOptions(peopleData)
           }else{
@@ -4920,7 +5237,7 @@ function renderFieldInput(setLanguageForm:React.Dispatch<React.SetStateAction<La
           if(status && data && data.length > 0){
             // console.log("enteredt")
             //value is the person row id - stars.person_id joins on person.id, not the id inside data
-            const peopleData = data.map(({data,id}:{data:string,id:number}) => ({person_id:id,...JSON.parse(data)})).map(({person_id,name,original_name}:{person_id:number,name:string,original_name:string}) => ({value:person_id,label:name + " | " + original_name}))
+            const peopleData = data.map(({data,id}:{data:string,id:number}) => ({person_id:id,...JSON.parse(data)})).map(({person_id,name,original_name}:{person_id:number,name?:string,original_name?:string}) => ({value:person_id,label: original_name && original_name !== name ? `${name || original_name} | ${original_name} | ${person_id}` : `${name || original_name || "Unknown"} | ${person_id}`}))
             // console.log(peopleData, "people data")
             setOptions((prev:any) => {
               const seen = new Set((prev || []).map((option:any) => option.value))
@@ -5033,9 +5350,11 @@ function renderFieldInput(setLanguageForm:React.Dispatch<React.SetStateAction<La
                     }
                     return ({...prev})
                   })
-                }else if(upload === "media" || upload === "edit-media" || upload === "tv-media" || upload === "tv-edit-media" || upload === "season-media" || upload === "season-edit-media" || upload === "person-media" || upload === "person-edit-media"){
-                  // formData.append("id",value.value)
-                  appendForms("id",value.value)
+                }else if(upload === "media" || upload === "edit-media" || upload === "tv-media" || upload === "tv-edit-media" || upload === "season-media" || upload === "season-edit-media" || upload === "episode-media" || upload === "episode-edit-media" || upload === "person-media" || upload === "person-edit-media"){
+                  
+                  const key = ["title", "name", "people"].includes(field.title) ? "id" : "language"
+                  console.log(key,value.value)
+                  appendForms(key,value.value)
                 }else if(upload === "person" || upload === "tv-person" || upload === "season-person" || upload === "episode-person"){
                   setPersonForm((prev:any) => {
                     if(field.title === "title")
@@ -5108,8 +5427,13 @@ function renderFieldInput(setLanguageForm:React.Dispatch<React.SetStateAction<La
   }
 
   if (field.kind === 'file') {
-    // console.log(field.title,"field title")
-    return <input type="file" name={field.title} onChange={handleMedia} className={`${inputClass} py-2`} />
+    return <input 
+      type="file" 
+      name={field.title} 
+      accept={field.accept}
+      onChange={handleMedia} 
+      className={`${inputClass} py-2`} 
+    />
   }
 
   return (
@@ -5560,6 +5884,13 @@ function CastingWorkspace({ routeId }: { routeId: string }) {
                     {message.email ? ` / ${message.email}` : ''}
                     {message.telephone ? ` / ${message.telephone}` : ''}
                   </p>
+                  <a
+                    className="mt-5 inline-flex h-10 w-full items-center justify-center gap-2 rounded-md bg-clay-500 px-4 text-sm font-bold text-white hover:bg-clay-400"
+                    href={`${import.meta.env.VITE_ENVIRONMENT === 'development' ? import.meta.env.VITE_MAIN_APP : import.meta.env.VITE_MAIN_APP_LIVE}/person/eden/${message.person_id}`}
+                  >
+                    Person Details
+                  </a>
+
                 </div>
                 <button
                   type="button"

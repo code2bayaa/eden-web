@@ -15,6 +15,7 @@ import { Route as CinemaRouteImport } from './routes/cinema'
 import { Route as AboutRouteImport } from './routes/about'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as StudioDashboardRouteImport } from './routes/studio/dashboard'
+import { Route as PersonSignupRouteImport } from './routes/person/signup'
 import { Route as PersonSigninRouteImport } from './routes/person/signin'
 import { Route as PersonDashboardRouteImport } from './routes/person/dashboard'
 import { Route as DemoStoreRouteImport } from './routes/demo/store'
@@ -58,6 +59,11 @@ const IndexRoute = IndexRouteImport.update({
 const StudioDashboardRoute = StudioDashboardRouteImport.update({
   id: '/studio/dashboard',
   path: '/studio/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PersonSignupRoute = PersonSignupRouteImport.update({
+  id: '/person/signup',
+  path: '/person/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PersonSigninRoute = PersonSigninRouteImport.update({
@@ -144,6 +150,7 @@ export interface FileRoutesByFullPath {
   '/demo/store': typeof DemoStoreRoute
   '/person/dashboard': typeof PersonDashboardRoute
   '/person/signin': typeof PersonSigninRoute
+  '/person/signup': typeof PersonSignupRoute
   '/studio/dashboard': typeof StudioDashboardRoute
   '/demo/guitars/$guitarId': typeof DemoGuitarsGuitarIdRoute
   '/demo/guitars/': typeof DemoGuitarsIndexRoute
@@ -166,6 +173,7 @@ export interface FileRoutesByTo {
   '/demo/store': typeof DemoStoreRoute
   '/person/dashboard': typeof PersonDashboardRoute
   '/person/signin': typeof PersonSigninRoute
+  '/person/signup': typeof PersonSignupRoute
   '/studio/dashboard': typeof StudioDashboardRoute
   '/demo/guitars/$guitarId': typeof DemoGuitarsGuitarIdRoute
   '/demo/guitars': typeof DemoGuitarsIndexRoute
@@ -189,6 +197,7 @@ export interface FileRoutesById {
   '/demo/store': typeof DemoStoreRoute
   '/person/dashboard': typeof PersonDashboardRoute
   '/person/signin': typeof PersonSigninRoute
+  '/person/signup': typeof PersonSignupRoute
   '/studio/dashboard': typeof StudioDashboardRoute
   '/demo/guitars/$guitarId': typeof DemoGuitarsGuitarIdRoute
   '/demo/guitars/': typeof DemoGuitarsIndexRoute
@@ -213,6 +222,7 @@ export interface FileRouteTypes {
     | '/demo/store'
     | '/person/dashboard'
     | '/person/signin'
+    | '/person/signup'
     | '/studio/dashboard'
     | '/demo/guitars/$guitarId'
     | '/demo/guitars/'
@@ -235,6 +245,7 @@ export interface FileRouteTypes {
     | '/demo/store'
     | '/person/dashboard'
     | '/person/signin'
+    | '/person/signup'
     | '/studio/dashboard'
     | '/demo/guitars/$guitarId'
     | '/demo/guitars'
@@ -257,6 +268,7 @@ export interface FileRouteTypes {
     | '/demo/store'
     | '/person/dashboard'
     | '/person/signin'
+    | '/person/signup'
     | '/studio/dashboard'
     | '/demo/guitars/$guitarId'
     | '/demo/guitars/'
@@ -280,6 +292,7 @@ export interface RootRouteChildren {
   DemoStoreRoute: typeof DemoStoreRoute
   PersonDashboardRoute: typeof PersonDashboardRoute
   PersonSigninRoute: typeof PersonSigninRoute
+  PersonSignupRoute: typeof PersonSignupRoute
   StudioDashboardRoute: typeof StudioDashboardRoute
   DemoGuitarsGuitarIdRoute: typeof DemoGuitarsGuitarIdRoute
   DemoGuitarsIndexRoute: typeof DemoGuitarsIndexRoute
@@ -332,6 +345,13 @@ declare module '@tanstack/react-router' {
       path: '/studio/dashboard'
       fullPath: '/studio/dashboard'
       preLoaderRoute: typeof StudioDashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/person/signup': {
+      id: '/person/signup'
+      path: '/person/signup'
+      fullPath: '/person/signup'
+      preLoaderRoute: typeof PersonSignupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/person/signin': {
@@ -448,6 +468,7 @@ const rootRouteChildren: RootRouteChildren = {
   DemoStoreRoute: DemoStoreRoute,
   PersonDashboardRoute: PersonDashboardRoute,
   PersonSigninRoute: PersonSigninRoute,
+  PersonSignupRoute: PersonSignupRoute,
   StudioDashboardRoute: StudioDashboardRoute,
   DemoGuitarsGuitarIdRoute: DemoGuitarsGuitarIdRoute,
   DemoGuitarsIndexRoute: DemoGuitarsIndexRoute,
