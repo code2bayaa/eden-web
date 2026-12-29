@@ -4,7 +4,10 @@ WORKDIR /app
 
 # Install dependencies first for better layer caching
 COPY package.json package-lock.json ./
-RUN npm ci --legacy-peer-deps
+RUN --mount=type=cache,target=/root/.npm \
+    npm install --legacy-peer-deps --no-audit --no-fund --prefer-offline \
+      --fetch-retries=5 --fetch-retry-mintimeout=20000 \
+      --fetch-retry-maxtimeout=120000 --fetch-timeout=300000 --maxsockets=5
 
 # Copy application source and environment configuration
 COPY . .

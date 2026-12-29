@@ -6,25 +6,28 @@ services:
     container_name: EDENlocal
     restart: unless-stopped
     environment:
+      NODE_ENV: production
       port: 5005
       host: mysql
       user: root
       password: ${MYSQL_ROOT_PASSWORD:-uko_root_password}
       database: uko
-      environment: development
+      admin_database: admin
+      ADMIN_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-uko_root_password}@mysql:3306/admin?charset=utf8mb4
+      environment: production
       api_key: wekesa_super_secret_key_123
       secret_key: wekesa_secret_key_345
       db_secret: wekesa_secret_key_678
       mpesa_api: https://api.safaricom.co.ke
-      mpesa_key: "gtQZGSDVoYA3GgnA7o0tu6NAfnUAeeCJ"
-      mpesa_secret: "HxIOtWmnI2hBLEAZ"
-      passkey: "4d18cfc9aa93487f41ca35c09ac88556c6f3bc2de04f2ba06075fc6914320803"
-      short_code: "4073709"
-      callback: "https://socket.uko-app.com/mpesa/callback"
-      fetch_user: http://localhost/uko/development/eden/fetch_user
-      signin: http://localhost/uko/development/eden/signin
-      signup: http://localhost/uko/development/eden/signup
-      signout: http://localhost/uko/development/eden/signout
+      mpesa_key: gtQZGSDVoYA3GgnA7o0tu6NAfnUAeeCJ
+      mpesa_secret: HxIOtWmnI2hBLEAZ
+      passkey: 4d18cfc9aa93487f41ca35c09ac88556c6f3bc2de04f2ba06075fc6914320803
+      short_code: '4073709'
+      callback: https://socket.uko-app.com/mpesa/callback
+      fetch_user: http://eden:5005/uko/development/eden/fetch_user
+      signin: http://eden:5005/uko/development/eden/signin
+      signup: http://eden:5005/uko/development/eden/signup
+      signout: http://eden:5005/uko/development/eden/signout
       B2_KEY_ID: 0032adb4a40ca8e0000000002
       B2_APP_KEY: K0034+ZafMallIKT8dvkulrdegKdbck
       B2_BUCKET_ID: f2da5d9b340a84009cca081e
@@ -33,23 +36,23 @@ services:
       PUBLIC_B2_APP_KEY: K003T4KRwBIVG6obkN5qu4Mf4DNFcwQ
       PUBLIC_B2_BUCKET_ID: 82fa4dbb345a5450ac2a081e
       PUBLIC_B2_BUCKET_NAME: UKOpublic
-      Authorization: "https://api.backblazeb2.com/b2api/v2/b2_authorize_account"
-      signin_live:
-      signup_live:
+      Authorization: https://api.backblazeb2.com/b2api/v2/b2_authorize_account
+      signin_live: null
+      signup_live: null
       GOOGLE_APPLICATION_CREDENTIALS: ./json/google_vision.json
       GMAIL_USER: ukoapp254@gmail.com
-      GMAIL_APP_PASSWORD: "lbel tshc kpkj gnsm"
-      b2c_initiator_name:
-      b2c_security_credential:
-      b2c_short_code:
-      sockets_url: https://socket.uko-app.co.ke
+      GMAIL_APP_PASSWORD: lbel tshc kpkj gnsm
+      b2c_initiator_name: null
+      b2c_security_credential: null
+      b2c_short_code: null
+      sockets_url: https://uko-sockets.onrender.com
       SOCKETS_API_KEY: wekesa_socket_key_1234
       min_withdrawal: 100
-      socket_room_key:
+      socket_room_key: null
       mobile_api_key: 5dc5c98794f321bf4fba03abc3e36fc6a0f08e17fedc1d16
       trust_proxy: loopback
       ENTRY_SERVICE_KEY: luSQdkH9YNoKb2UE3uhnXwZgNly9ozVjWj4FJ8QuHfY
-      ENTRY_ALLOWED_IPS: 127.0.0.1,::1,63.250.61.73
+      ENTRY_ALLOWED_IPS: ${ENTRY_ALLOWED_IPS:-127.0.0.1,::1,75.119.134.203}
       SERVER_NAME: PR
       PR_WEB_ENTRY: https://eden-web-entry.uko-app.co.ke
       DR_WEB_ENTRY: https://eden-web-entry-dr.uko-app.co.ke
@@ -61,41 +64,56 @@ services:
       REPLICATION_RETRY_DELAY_MS: 250
       FAILOVER_POLL_MS: 5000
     ports:
-      - "5005:5005"
+    - 5005:5005
     networks:
       eden-network:
         aliases:
-          - eden
-          - business
-          - studio
-          - users
-          - database
-          - person
-          - media
-          - payment
-      uko-network:
-
+        - eden
+        - business
+        - studio
+        - users
+        - database
+        - person
+        - media
+        - payment
+      uko-network: null
   eden-web-entry:
     build:
       context: ../../back-end/web-entry
       dockerfile: Dockerfile
     container_name: EDENweb-entry
     restart: unless-stopped
-    env_file:
-      - ../../back-end/web-entry/.env
     depends_on:
-      - local
+    - local
     environment:
-      port: 7017
       environment: production
-      USE_DOCKER_SERVICES: "true"
-      cors_origins: http://localhost:3010,http://127.0.0.1:3010,http://EDENweb-app:3010
+      port: 7017
+      api_key: RagDzN5Btr2vzrEMNXloDLHJ83ZvfN-KEXoBnFUDNeQ
+      cors_origins: https://eden.uko-app.co.ke,https://studio.uko-app.co.ke,http://localhost:3010,http://127.0.0.1:3010,http://EDENweb-app:3010
+      UPSTREAM_ORIGINS: ""
+      SERVICE_PORTS: 5005,5006,5007,5008,5009,5010,5011,5012
+      USE_DOCKER_SERVICES: 'true'
+      UPSTREAM_TIMEOUT_MS: '120000'
+      BODY_LIMIT: 1mb
+      TRUST_PROXY: loopback
+      RATE_PER_MINUTE: '300'
+      RATE_PER_IP_MINUTE: '1200'
+      RATE_SENSITIVE_PER_15_MIN: '30'
+      SIGNATURE_MAX_SKEW_SECONDS: '300'
+      STAGE: staging
+      SERVER_NAME: PR
+      ENTRY_SERVERS: PR=https://eden-web-entry.uko-app.co.ke,DR=https://eden-web-entry-dr.uko-app.co.ke
+      PEER_SECRET: IbvxY9pVQRCe1jDBqWXBWMd2Ldhp4m1S6qJ4kdNiatg
+      LOAD_WINDOW_SECONDS: '60'
+      PEER_POLL_MS: '5000'
+      PEER_STALE_MS: '15000'
+      SERVICE_API_KEY: luSQdkH9YNoKb2UE3uhnXwZgNly9ozVjWj4FJ8QuHfY
+      NODE_ENV: production
     ports:
-      - "7017:7017"
+    - 7017:7017
     networks:
-      - eden-network
-
-  EDENweb-app:
+    - eden-network
+  eden-web-app:
     build:
       context: .
       dockerfile: Dockerfile
@@ -104,12 +122,361 @@ services:
     container_name: EDENweb-app
     restart: unless-stopped
     depends_on:
-      - eden-web-entry
+    - eden-web-entry
+    environment:
+      ANTHROPIC_API_KEY: ""
+      VITE_API_KEY: wekesa_super_secret_key_123
+      VITE_ENVIRONMENT: production
+      VITE_SOCKET_API_KEY: ""
+      VITE_SOCKET_ROOM_KEY: wekesa_socket_key_1234
+      VITE_SOCKET_URL: https://uko-sockets.onrender.com
+      VITE_MAIN_APP: http://eden-web-app:3010
+      VITE_VERIFY_STATUS: http://eden:5005/verify/status
+      VITE_VERIFY_TELEPHONE_CHANGE: http://eden:5005/verify/telephone/change
+      VITE_VERIFY_TELEPHONE_CHANGE_CONFIRM: http://eden:5005/verify/telephone/change/confirm
+      VITE_VERIFY_EMAIL_ADD: http://eden:5005/verify/email/add
+      VITE_VERIFY_EMAIL_ADD_CONFIRM: http://eden:5005/verify/email/add/confirm
+      VITE_VERIFY_EMAIL_PRIMARY: http://eden:5005/verify/email/primary
+      VITE_VERIFY_EMAIL_PRIMARY_CONFIRM: http://eden:5005/verify/email/primary/confirm
+      VITE_UPDATE_EMAIL_PRIMARY: http://eden:5005/update/email/primary
+      VITE_UPDATE_EMAIL_PRIMARY_CONFIRM: http://eden:5005/update/email/primary/confirm
+      VITE_VERIFY_EMAIL_REMOVE: http://eden:5005/verify/email/remove
+      VITE_AUTHENTICATION: http://eden:5005/authentication
+      VITE_CHECK_PHONE: http://eden:5005/mpesa
+      VITE_SOCKET_API: http://sockets:8082
+      VITE_SIGN_UP: http://eden:5005/signup
+      VITE_SIGN_IN: http://eden:5005/signin
+      VITE_NEWSLETTER: http://eden:5005/newsletter
+      VITE_PROFILE: http://eden:5005/profile
+      VITE_ANALYTICS: http://eden:5005/analytics
+      VITE_DESCRIPTION: http://eden:5005/description
+      VITE_UPLOAD_IMAGE: http://eden:5005/upload
+      VITE_IMAGE: http://eden:5005/secure-image
+      VITE_FETCH_PERSON: http://eden:5005/people
+      VITE_FETCH_MOVIE_MEDIA: http://eden:5005/media/movie
+      VITE_FETCH_MOVIE_ID: http://eden:5005/media/movie/id
+      VITE_FETCH_MOVIE_SEARCH: http://eden:5005/media/movie/search
+      VITE_GENRE: http://eden:5005/genre
+      VITE_GENRE_INSERT: http://eden:5005/genre/upload
+      VITE_LANGUAGE: http://eden:5005/language
+      VITE_LANGUAGE_INSERT: http://eden:5005/language/upload
+      VITE_REGION: http://eden:5005/region
+      VITE_MOVIE_DETAILS: http://eden:5005/upload/movie/details
+      VITE_MOVIE_MEDIA: http://eden:5005/upload/movie/media
+      VITE_POSTER: http://eden:5005/movie/secure-image
+      VITE_FETCH_PEOPLE: http://eden:5005/people
+      VITE_PEOPLE_SEARCH: http://eden:5005/people/search
+      VITE_REMOVE_PEOPLE: http://eden:5005/people/remove
+      VITE_MOVIE_CAST: http://eden:5005/upload/movie/cast
+      VITE_FETCH_DEPARTMENT: http://eden:5005/department
+      VITE_DEPARTMENT_INSERT: http://eden:5005/department/upload
+      VITE_FETCH_PEOPLE_MOVIE: http://eden:5005/people/movie
+      VITE_MOVIE_MEDIA_UPDATE: http://eden:5005/update/movie/media
+      VITE_MOVIE_DETAILS_UPDATE: http://eden:5005/update/movie/details
+      VITE_FETCH_TV_MEDIA: http://eden:5005/media/tv
+      VITE_FETCH_TV_SEARCH: http://eden:5005/media/tv/search
+      VITE_TV_DETAILS: http://eden:5005/upload/tv/details
+      VITE_TV_CAST: http://eden:5005/upload/tv/cast
+      VITE_TV_MEDIA: http://eden:5005/upload/tv/media
+      VITE_TV_DETAILS_UPDATE: http://eden:5005/update/tv/details
+      VITE_TV_MEDIA_UPDATE: http://eden:5005/update/tv/media
+      VITE_FETCH_SEASON_MEDIA: http://eden:5005/media/season
+      VITE_FETCH_SEASON_SEARCH: http://eden:5005/media/season/search
+      VITE_SEASON_DETAILS: http://eden:5005/upload/season/details
+      VITE_SEASON_CAST: http://eden:5005/upload/season/cast
+      VITE_SEASON_MEDIA: http://eden:5005/upload/season/media
+      VITE_SEASON_DETAILS_UPDATE: http://eden:5005/update/season/details
+      VITE_SEASON_MEDIA_UPDATE: http://eden:5005/update/season/media
+      VITE_FETCH_EPISODE_MEDIA: http://eden:5005/media/episode
+      VITE_FETCH_EPISODE_SEARCH: http://eden:5005/media/episode/search
+      VITE_EPISODE_DETAILS: http://eden:5005/upload/episode/details
+      VITE_EPISODE_CAST: http://eden:5005/upload/episode/cast
+      VITE_EPISODE_MEDIA: http://eden:5005/upload/episode/media
+      VITE_EPISODE_DETAILS_UPDATE: http://eden:5005/update/episode/details
+      VITE_EPISODE_MEDIA_UPDATE: http://eden:5005/update/episode/media
+      VITE_PERSON_DETAILS: http://eden:5005/upload/person/details
+      VITE_PERSON_MEDIA: http://eden:5005/upload/person/media
+      VITE_PERSON_DETAILS_UPDATE: http://eden:5005/update/person/details
+      VITE_PERSON_MEDIA_UPDATE: http://eden:5005/update/person/media
+      VITE_VERIFY_EMAIL: http://eden:5005/verify/email
+      VITE_VERIFY_EMAIL_CONFIRM: http://eden:5005/verify/email/confirm
+      VITE_VERIFY_PERSON_EMAIL: http://eden:5005/verify/email/person
+      VITE_VERIFY_PERSON_EMAIL_CONFIRM: http://eden:5005/verify/email/confirm/person
+      VITE_PAYMENT: http://eden:5005/payment
+      VITE_VERIFY_TELEPHONE_STUDIO: http://eden:5005/verify/telephone/studio
+      VITE_VERIFY_TELEPHONE: http://eden:5005/verify/telephone
+      VITE_VERIFY_TELEPHONE_CONFIRM: http://eden:5005/verify/telephone/confirm
+      VITE_VERIFY_TELEPHONE_CONFIRM_STUDIO: http://eden:5005/verify/telephone/confirm/studio
+      VITE_CASTING: http://eden:5005/casting
+      VITE_CASTING_INSERT: http://eden:5005/casting/upload
+      VITE_CASTING_CLOSE: http://eden:5005/casting/close
+      VITE_STUDIO_MESSAGES: http://eden:5005/studio/messages
+      VITE_STUDIO_MESSAGES_READ: http://eden:5005/studio/messages/read
+      VITE_PERSON_SIGN_IN: http://eden:5005/person/signin
+      VITE_PERSON_SIGN_IN_CONFIRM: http://eden:5005/person/signin/confirm
+      VITE_PERSON_AUTHENTICATION: http://eden:5005/person/authentication
+      VITE_STUDIO_SIGN_OUT: http://eden:5005/studio/signout
+      VITE_PERSON_SIGN_OUT: http://eden:5005/person/signout
+      VITE_PERSON_PROFILE: http://eden:5005/person/profile
+      VITE_PERSON_UPDATE: http://eden:5005/person/update
+      VITE_PERSON_MEDIA_LIST: http://eden:5005/person/media
+      VITE_PERSON_STUDIOS: http://eden:5005/person/studios
+      VITE_PERSON_MINI_SERIES: http://eden:5005/person/mini-series
+      VITE_PERSON_STUDIO_MEDIA: http://eden:5005/person/studio/media
+      VITE_PERSON_MINI_SERIES_UPLOAD: http://eden:5005/person/mini-series/upload
+      VITE_PERSON_MINI_SERIES_UPLOADS: http://eden:5005/person/mini-series/uploads
+      VITE_PERSON_MINI_SERIES_UPDATE: http://eden:5005/person/mini-series/update
+      VITE_PERSON_MINI_SERIES_REMOVE: http://eden:5005/person/mini-series/remove
+      VITE_PERSON_CASTING: http://eden:5005/casting/open
+      VITE_PERSON_CONTACT: http://eden:5005/person/contact
+      VITE_PERSON_PROFILE_IMAGE: http://eden:5005/person/profile-image
+      VITE_CINEMA: http://eden:5005/cinema
+      VITE_CINEMA_STUDIOS: http://eden:5005/cinema/studios
+      VITE_CINEMA_POSTER: http://eden:5005/cinema/poster
+      VITE_PERSON_VERIFY_TELEPHONE: http://eden:5005/person/verify/telephone
+      VITE_PERSON_VERIFY_TELEPHONE_CONFIRM: http://eden:5005/person/verify/telephone/confirm
+      VITE_UPLOAD_STATUS: http://eden:5005/upload/status
+      VITE_UPLOAD_STATUS_LIVE: http://eden:5005/upload/status
+      VITE_PERSON_UPLOAD_STATUS: http://eden:5005/person/upload/status
+      VITE_PERSON_UPLOAD_STATUS_LIVE: http://eden:5005/person/upload/status
+      VITE_SIGN_UP_LIVE: http://eden:5005/signup
+      VITE_SIGN_IN_LIVE: http://eden:5005/signin
+      VITE_CHECK_PHONE_LIVE: http://eden:5005/mpesa
+      VITE_SOCKET_API_LIVE: https://socket.uko-app.co.ke
+      VITE_NEWSLETTER_LIVE: http://eden:5005/newsletter
+      VITE_AUTHENTICATION_LIVE: http://eden:5005/authentication
+      VITE_PROFILE_LIVE: http://eden:5005/profile
+      VITE_WITHDRAW_LIVE: http://eden:5005/withdraw
+      VITE_ANALYTICS_LIVE: http://eden:5005/analytics
+      VITE_DESCRIPTION_LIVE: http://eden:5005/description
+      VITE_UPLOAD_IMAGE_LIVE: http://eden:5005/upload
+      VITE_IMAGE_LIVE: http://eden:5005/secure-image
+      VITE_FETCH_PERSON_LIVE: http://eden:5005/people
+      VITE_FETCH_MOVIE_MEDIA_LIVE: http://eden:5005/media/movie
+      VITE_GENRE_LIVE: http://eden:5005/genre
+      VITE_GENRE_INSERT_LIVE: http://eden:5005/genre/upload
+      VITE_LANGUAGE_LIVE: http://eden:5005/language
+      VITE_LANGUAGE_INSERT_LIVE: http://eden:5005/language/upload
+      VITE_REGION_LIVE: http://eden:5005/region
+      VITE_MOVIE_DETAILS_LIVE: http://eden:5005/upload/movie/details
+      VITE_MOVIE_MEDIA_LIVE: http://eden:5005/upload/movie/media
+      VITE_POSTER_LIVE: http://eden:5005/movie/secure-image
+      VITE_FETCH_PEOPLE_LIVE: http://eden:5005/people
+      VITE_FETCH_PEOPLE_SEARCH_LIVE: http://eden:5005/people/search
+      VITE_MOVIE_CAST_LIVE: http://eden:5005/upload/movie/cast
+      VITE_FETCH_DEPARTMENT_LIVE: http://eden:5005/department
+      VITE_DEPARTMENT_INSERT_LIVE: http://eden:5005/department/upload
+      VITE_FETCH_MOVIE_ID_LIVE: http://eden:5005/media/movie/id
+      VITE_FETCH_PEOPLE_MOVIE_LIVE: http://eden:5005/people/movie
+      VITE_MOVIE_MEDIA_UPDATE_LIVE: http://eden:5005/update/movie/media
+      VITE_FETCH_MOVIE_SEARCH_LIVE: http://eden:5005/media/movie/search
+      VITE_MOVIE_DETAILS_UPDATE_LIVE: http://eden:5005/update/movie/details
+      VITE_REMOVE_PEOPLE_LIVE: http://eden:5005/people/remove
+      VITE_FETCH_TV_MEDIA_LIVE: http://eden:5005/media/tv
+      VITE_FETCH_TV_SEARCH_LIVE: http://eden:5005/media/tv/search
+      VITE_TV_DETAILS_LIVE: http://eden:5005/upload/tv/details
+      VITE_TV_CAST_LIVE: http://eden:5005/upload/tv/cast
+      VITE_TV_MEDIA_LIVE: http://eden:5005/upload/tv/media
+      VITE_TV_DETAILS_UPDATE_LIVE: http://eden:5005/update/tv/details
+      VITE_TV_MEDIA_UPDATE_LIVE: http://eden:5005/update/tv/media
+      VITE_FETCH_SEASON_MEDIA_LIVE: http://eden:5005/media/season
+      VITE_FETCH_SEASON_SEARCH_LIVE: http://eden:5005/media/season/search
+      VITE_SEASON_DETAILS_LIVE: http://eden:5005/upload/season/details
+      VITE_SEASON_CAST_LIVE: http://eden:5005/upload/season/cast
+      VITE_SEASON_MEDIA_LIVE: http://eden:5005/upload/season/media
+      VITE_SEASON_DETAILS_UPDATE_LIVE: http://eden:5005/update/season/details
+      VITE_SEASON_MEDIA_UPDATE_LIVE: http://eden:5005/update/season/media
+      VITE_FETCH_EPISODE_MEDIA_LIVE: http://eden:5005/media/episode
+      VITE_FETCH_EPISODE_SEARCH_LIVE: http://eden:5005/media/episode/search
+      VITE_EPISODE_DETAILS_LIVE: http://eden:5005/upload/episode/details
+      VITE_EPISODE_CAST_LIVE: http://eden:5005/upload/episode/cast
+      VITE_EPISODE_MEDIA_LIVE: http://eden:5005/upload/episode/media
+      VITE_EPISODE_DETAILS_UPDATE_LIVE: http://eden:5005/update/episode/details
+      VITE_EPISODE_MEDIA_UPDATE_LIVE: http://eden:5005/update/episode/media
+      VITE_PERSON_DETAILS_LIVE: http://eden:5005/upload/person/details
+      VITE_PERSON_MEDIA_LIVE: http://eden:5005/upload/person/media
+      VITE_PERSON_DETAILS_UPDATE_LIVE: http://eden:5005/update/person/details
+      VITE_PERSON_MEDIA_UPDATE_LIVE: http://eden:5005/update/person/media
+      VITE_VERIFY_EMAIL_LIVE: http://eden:5005/verify/email
+      VITE_VERIFY_EMAIL_CONFIRM_LIVE: http://eden:5005/verify/email/confirm
+      VITE_PAYMENT_LIVE: http://eden:5005/payment
+      VITE_VERIFY_TELEPHONE_STUDIO_LIVE: http://eden:5005/verify/telephone/studio
+      VITE_VERIFY_TELEPHONE_LIVE: http://eden:5005/verify/telephone
+      VITE_VERIFY_TELEPHONE_CONFIRM_LIVE: http://eden:5005/verify/telephone/confirm
+      VITE_VERIFY_TELEPHONE_CONFIRM_STUDIO_LIVE: http://eden:5005/verify/telephone/confirm/studio
+      VITE_CASTING_LIVE: http://eden:5005/casting
+      VITE_CASTING_INSERT_LIVE: http://eden:5005/casting/upload
+      VITE_CASTING_CLOSE_LIVE: http://eden:5005/casting/close
+      VITE_STUDIO_MESSAGES_LIVE: http://eden:5005/studio/messages
+      VITE_STUDIO_SIGN_OUT_LIVE: http://eden:5005/studio/signout
+      VITE_STUDIO_MESSAGES_READ_LIVE: http://eden:5005/studio/messages/read
+      VITE_PERSON_SIGN_IN_LIVE: http://eden:5005/person/signin
+      VITE_PERSON_SIGN_IN_CONFIRM_LIVE: http://eden:5005/person/signin/confirm
+      VITE_PERSON_AUTHENTICATION_LIVE: http://eden:5005/person/authentication
+      VITE_PERSON_SIGN_OUT_LIVE: http://eden:5005/person/signout
+      VITE_PERSON_PROFILE_LIVE: http://eden:5005/person/profile
+      VITE_PERSON_UPDATE_LIVE: http://eden:5005/person/update
+      VITE_PERSON_MEDIA_LIST_LIVE: http://eden:5005/person/media
+      VITE_PERSON_STUDIOS_LIVE: http://eden:5005/person/studios
+      VITE_PERSON_MINI_SERIES_LIVE: http://eden:5005/person/mini-series
+      VITE_PERSON_STUDIO_MEDIA_LIVE: http://eden:5005/person/studio/media
+      VITE_PERSON_MINI_SERIES_UPLOAD_LIVE: http://eden:5005/person/mini-series/upload
+      VITE_PERSON_MINI_SERIES_UPLOADS_LIVE: http://eden:5005/person/mini-series/uploads
+      VITE_PERSON_MINI_SERIES_UPDATE_LIVE: http://eden:5005/person/mini-series/update
+      VITE_PERSON_MINI_SERIES_REMOVE_LIVE: http://eden:5005/person/mini-series/remove
+      VITE_PERSON_CASTING_LIVE: http://eden:5005/casting/open
+      VITE_PERSON_CONTACT_LIVE: http://eden:5005/person/contact
+      VITE_PERSON_PROFILE_IMAGE_LIVE: http://eden:5005/person/profile-image
+      VITE_CINEMA_LIVE: http://eden:5005/cinema
+      VITE_CINEMA_STUDIOS_LIVE: http://eden:5005/cinema/studios
+      VITE_CINEMA_POSTER_LIVE: http://eden:5005/cinema/poster
+      VITE_PERSON_VERIFY_TELEPHONE_LIVE: http://eden:5005/person/verify/telephone
+      VITE_PERSON_VERIFY_TELEPHONE_CONFIRM_LIVE: http://eden:5005/person/verify/telephone/confirm
+      VITE_VERIFY_STATUS_LIVE: http://eden:5005/verify/status
+      VITE_WITHDRAW: http://eden:5005/withdraw
+      VITE_SOCKET_URL_LIVE: https://sockets.uko-app.co.ke
+      VITE_VERIFY_TELEPHONE_CHANGE_LIVE: http://eden:5005/verify/telephone/change
+      VITE_VERIFY_TELEPHONE_CHANGE_CONFIRM_LIVE: http://eden:5005/verify/telephone/change/confirm
+      VITE_VERIFY_EMAIL_PRIMARY_LIVE: http://eden:5005/verify/email/primary
+      VITE_VERIFY_EMAIL_PRIMARY_CONFIRM_LIVE: http://eden:5005/verify/email/primary/confirm
+      VITE_VERIFY_EMAIL_ADD_LIVE: http://eden:5005/verify/email/add
+      VITE_VERIFY_EMAIL_ADD_CONFIRM_LIVE: http://eden:5005/verify/email/add/confirm
+      VITE_VERIFY_EMAIL_REMOVE_LIVE: http://eden:5005/verify/email/remove
+      VITE_UPDATE_EMAIL_PRIMARY_LIVE: http://eden:5005/update/email/primary
+      VITE_UPDATE_EMAIL_PRIMARY_CONFIRM_LIVE: http://eden:5005/update/email/primary/confirm
+      VITE_MAIN_APP_LIVE: https://uko-app.co.ke
+      VITE_PERSON_SIGN_UP: http://users:5008/person/signup
+      VITE_PERSON_SIGN_UP_LIVE: http://users:5008/person/signup
+      VITE_PERSON_WITHDRAW: http://payment:5012/person/withdraw
+      VITE_PERSON_WITHDRAW_LIVE: http://payment:5012/person/withdraw
+      VITE_PERSON_ANALYTICS: http://business:5006/person/analytics
+      VITE_PERSON_ANALYTICS_LIVE: http://business:5006/person/analytics
+      VITE_PERSON_ATTACHABLE_TITLES: http://person:5010/person/attachable-titles
+      VITE_PERSON_ATTACHABLE_TITLES_LIVE: http://person:5010/person/attachable-titles
+      VITE_PERSON_GENRE: http://eden:5005/person/genre
+      VITE_PERSON_GENRE_LIVE: http://eden:5005/person/genre
+      VITE_PERSON_VERIFY_EMAIL: http://business:5006/person/verify/email
+      VITE_PERSON_VERIFY_EMAIL_LIVE: http://business:5006/person/verify/email
+      VITE_PERSON_VERIFY_EMAIL_CONFIRM: http://business:5006/person/verify/email/confirm
+      VITE_PERSON_VERIFY_EMAIL_CONFIRM_LIVE: http://business:5006/person/verify/email/confirm
+      VITE_SERVICE_BUSINESS: http://business:5006
+      VITE_SERVICE_STUDIO: http://studio:5007
+      VITE_SERVICE_USERS: http://users:5008
+      VITE_SERVICE_DATABASE: http://database:5009
+      VITE_SERVICE_PERSON: http://person:5010
+      VITE_SERVICE_MEDIA: http://media:5011
+      VITE_SERVICE_PAYMENT: http://payment:5012
+      VITE_ENTRY: http://eden-web-entry:7017
+      VITE_ENTRY_LIVE: https://eden-web-entry.uko-app.co.ke
+      VITE_ENTRY_DR_LIVE: https://eden-web-entry-dr.uko-app.co.ke
+      VITE_ENTRY_KEY: RagDzN5Btr2vzrEMNXloDLHJ83ZvfN-KEXoBnFUDNeQ
+      VITE_ENTRY_ENABLED: 'true'
+      NODE_ENV: production
     ports:
-      - "3010:3010"
+    - 3010:3010
     networks:
-      - eden-network
-
+    - eden-network
+  producers:
+    build:
+      context: ../../../producers/back-end/local
+      dockerfile: Dockerfile
+    container_name: PRODUCERSapi
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-uko_root_password}@mysql:3306/uko?charset=utf8mb4
+      JWT_SECRET: SOaZwAqIAE9KC50CORorRkeoqXkoHdKofgpJuNI4WrQeInx5TGxhrhoNOIVRD6R7
+      SESSION_EXPIRE_MINUTES: '120'
+      CORS_ORIGINS: http://localhost:3018,http://127.0.0.1:3018
+      LOGIN_CODE_MINUTES: '10'
+      LOGIN_CODE_RESEND_SECONDS: '60'
+      LOGIN_CODE_MAX_ATTEMPTS: '5'
+      SET_PASSWORD_LINK_HOURS: '1'
+      SMTP_HOST: ""
+      SMTP_PORT: '587'
+      SMTP_EMAIL: ""
+      SMTP_PASSWORD: ""
+      SMTP_USE_TLS: 'true'
+      SMTP_SENDER_NAME: UKO producers
+      PUBLIC_BASE_URL: http://shop:8008
+      UPLOAD_DIR: ../../shop/back-end/uploads
+      B2_KEY_ID: ""
+      B2_APPLICATION_KEY: ""
+      B2_BUCKET_NAME: ""
+      B2_BUCKET_ID: ""
+      B2_URL_TTL_SECONDS: '86400'
+      MIN_PAYOUT: '1000'
+      PRODUCERS_WEB_URL: http://producers-web-app:80
+      SUPPORT_EMAIL: producers@uko.co.ke
+      ENVIRONMENT: production
+      ENTRY_SERVICE_KEY: 8e4TmKtsFLCwt4u-m58PGYaSXlTQe0E0Xgiwj_3W7zs
+      ENTRY_ALLOWED_IPS: ${ENTRY_ALLOWED_IPS:-127.0.0.1,::1,75.119.134.203}
+      SERVER_NAME: PR
+      PR_WEB_ENTRY: https://producers-web-entry.uko-app.co.ke
+      DR_WEB_ENTRY: https://producers-web-entry-dr.uko-app.co.ke
+      PR_MOBILE_ENTRY: https://mobile-entry.uko-app.co.ke
+      DR_MOBILE_ENTRY: https://mobile-entry-dr.uko-app.co.ke
+      PR_TV_ENTRY: https://tv-entry.uko-app.co.ke
+      DR_TV_ENTRY: https://tv-entry-dr.uko-app.co.ke
+      DATABASE_API_KEY: 75d3db5c3355a873f24a8ca51b8b81de97723cd141e62fd52d19bef534550fbb
+      REPLICATION_MAX_RETRIES: '3'
+      REPLICATION_RETRY_DELAY_MS: '250'
+      FAILOVER_POLL_MS: '5000'
+      ADMIN_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-uko_root_password}@mysql:3306/admin?charset=utf8mb4
+    ports:
+    - 8018:8018
+    networks:
+    - eden-network
+    - uko-network
+  producers-web-entry:
+    build:
+      context: ../../../producers/back-end/web-entry
+      dockerfile: Dockerfile
+    container_name: PRODUCERSweb-entry
+    restart: unless-stopped
+    depends_on:
+    - producers
+    environment:
+      environment: production
+      port: 7023
+      api_key: 44p9cMGKR4LHNEJZt5ZKq-9mEhfKZnoPxw9U4bnFtuA
+      cors_origins: https://producers.uko-app.co.ke,http://localhost:3018,http://127.0.0.1:3018,http://PRODUCERSweb-app:80
+      UPSTREAM_ORIGINS: ""
+      SERVICE_PORTS: '8018'
+      USE_DOCKER_SERVICES: 'true'
+      UPSTREAM_TIMEOUT_MS: '30000'
+      BODY_LIMIT: 1mb
+      TRUST_PROXY: loopback
+      RATE_PER_MINUTE: '300'
+      RATE_PER_IP_MINUTE: '1200'
+      RATE_SENSITIVE_PER_15_MIN: '30'
+      SIGNATURE_MAX_SKEW_SECONDS: '300'
+      STAGE: staging
+      SERVER_NAME: PR
+      ENTRY_SERVERS: PR=https://producers-web-entry.uko-app.co.ke,DR=https://producers-web-entry-dr.uko-app.co.ke
+      PEER_SECRET: 5XtQOUxnPDBuEwlzlb-O3V90RD3cVCRb-Aic3hAngPw
+      LOAD_WINDOW_SECONDS: '60'
+      PEER_POLL_MS: '5000'
+      PEER_STALE_MS: '15000'
+      SERVICE_API_KEY: 8e4TmKtsFLCwt4u-m58PGYaSXlTQe0E0Xgiwj_3W7zs
+      NODE_ENV: production
+    ports:
+    - 7023:7023
+    networks:
+    - eden-network
+  producers-web-app:
+    build:
+      context: ../../../producers/front-end/web-app
+      dockerfile: Dockerfile
+      args:
+        VITE_ENVIRONMENT: production
+    container_name: PRODUCERSweb-app
+    restart: unless-stopped
+    depends_on:
+    - producers-web-entry
+    ports:
+    - 3018:80
+    networks:
+    - eden-network
 networks:
   eden-network:
     name: eden-network
