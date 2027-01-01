@@ -13,6 +13,14 @@ const config = defineConfig({
     port: 3010,
     host: '0.0.0.0',
     strictPort: true,
+  },
+  preview: {
+    host: '0.0.0.0',
+    port: 3010,
+    allowedHosts: [
+      'studio.uko-app.co.ke',
+      'www.studio.uko-app.co.ke'
+    ]
   }
 })
 

@@ -948,7 +948,9 @@ const castCrewTvFields: FieldConfig[] = [
 const MONETIZATION = {
   media: 5,
   views: 10000,
-  followers: 100,
+  followers: 10,
+  followers_monthly_step: 10,
+  followers_cap: 500000,
   mini_series: 20
 }
 
@@ -968,6 +970,8 @@ function Dashboard() {
   const [media, setMedia] = useState<number>(0)
   const [views, setViews] = useState<number>(0)
   const [followers, setFollowers] = useState<number>(0)
+  const [followersRequired, setFollowersRequired] = useState<number>(MONETIZATION.followers)
+  const [followersPassedForever, setFollowersPassedForever] = useState<boolean>(false)
   const [miniSeries, setMiniSeries] = useState<number>(0)
   const [miniSeriesPerson, setMiniSeriesPerson] = useState<number>(0)
   const [wallet, setWallet] = useState<number>(0)
@@ -1113,9 +1117,16 @@ function Dashboard() {
       const {status, data} = await res.json()
       // console.log(message,"message")
       if(status){
+        const followerCount = data.qualification?.followers?.value ?? data.followers ?? 0
+        const followerReq = data.qualification?.followers?.required ?? MONETIZATION.followers
+        const followerCap = data.qualification?.followers?.cap ?? MONETIZATION.followers_cap
         setMedia(data.qualification?.media?.value ?? data.media ?? 0)
         setViews(data.qualification?.views?.value ?? data.views ?? 0)
-        setFollowers(data.qualification?.followers?.value ?? data.followers ?? 0)
+        setFollowers(followerCount)
+        setFollowersRequired(followerReq)
+        setFollowersPassedForever(
+          Boolean(data.qualification?.followers?.passed_forever) || followerCount >= followerCap
+        )
         setMiniSeries(data.qualification?.mini_series?.value ?? data.mini_series ?? 0)
         setMiniSeriesPerson(data.qualification?.mini_series_person?.value ?? data.mini_series_person ?? 0)
         // const amount = data.wallet.reduce((a: number,b : any) => {
@@ -1257,6 +1268,8 @@ function Dashboard() {
           <div className="space-y-5 px-4 py-5 lg:px-6">
             <MetricStrip media={media} views={views}
               followers={followers}
+              followersRequired={followersRequired}
+              followersPassedForever={followersPassedForever}
               total={total}
               miniSeries={miniSeries} wallet={wallet} />
             <SectionTabs section={currentSection} activeRoute={activeRoute} onRouteChange={setActiveRoute} />
@@ -1282,6 +1295,8 @@ function Dashboard() {
               media,
               views,
               followers,
+              followersRequired,
+              followersPassedForever,
               miniSeries,
               miniSeriesPerson,
               sections,
@@ -1314,6 +1329,8 @@ function renderWorkspace(props: {
   miniSeriesPerson:number,
   views:number,
   followers:number,
+  followersRequired:number,
+  followersPassedForever:boolean,
   sections:SectionConfig[],
   setSections: Dispatch<SetStateAction<SectionConfig[]>>
 }) {
@@ -1362,7 +1379,7 @@ function renderWorkspace(props: {
     // case 'miniSeries':
     //   return <MiniSeriesWorkspace {...baseProps} />
     case 'profile':
-      return <ProfileWorkspace routeId={props.activeRoute} total={props.total} wallet={props.wallet} setTotal={props.setTotal} setWallet={props.setWallet} payout={props.payout} setPayout={props.setPayout} media={props.media} views={props.views} followers={props.followers} miniSeries={props.miniSeries} miniSeriesPerson={props.miniSeriesPerson}  />
+      return <ProfileWorkspace routeId={props.activeRoute} total={props.total} wallet={props.wallet} setTotal={props.setTotal} setWallet={props.setWallet} payout={props.payout} setPayout={props.setPayout} media={props.media} views={props.views} followers={props.followers} followersRequired={props.followersRequired} followersPassedForever={props.followersPassedForever} miniSeries={props.miniSeries} miniSeriesPerson={props.miniSeriesPerson}  />
     default:
       return null
   }
@@ -1458,6 +1475,8 @@ function MetricStrip({
   media,
   views,
   followers,
+  followersRequired,
+  followersPassedForever,
   miniSeries,
   wallet,
   total
@@ -1465,18 +1484,28 @@ function MetricStrip({
   media:number,
   views:number,
   followers:number,
+  followersRequired:number,
+  followersPassedForever:boolean,
   miniSeries:number,
   wallet:number,
   total:number
 }) {
 
   //progress is capped at 100 so a studio past a gate does not overflow the bar
-  const share = (value:number, target:number) => Math.min(100, Math.ceil((value / target) * 100))
+  const share = (value:number, target:number) => target <= 0 ? 100 : Math.min(100, Math.ceil((value / target) * 100))
 
   const metrics = [
     { label: 'Media uploaded', value: media, target: `${MONETIZATION.media} required`, progress: share(media, MONETIZATION.media), icon: Clapperboard },
     { label: 'Total views', value: views, target: `${MONETIZATION.views.toLocaleString()} required`, progress: share(views, MONETIZATION.views), icon: CalendarDays },
-    { label: 'Followers', value: followers, target: `${MONETIZATION.followers} required`, progress: share(followers, MONETIZATION.followers), icon: UsersRound },
+    {
+      label: 'Followers',
+      value: followers,
+      target: followersPassedForever
+        ? `${MONETIZATION.followers_cap.toLocaleString()}+ passed forever`
+        : `${followersRequired.toLocaleString()} required (${MONETIZATION.followers_monthly_step}/mo cumulative)`,
+      progress: followersPassedForever ? 100 : share(followers, followersRequired),
+      icon: UsersRound,
+    },
     { label: 'Mini series', value: miniSeries, target: `more than ${MONETIZATION.mini_series} required`, progress: share(miniSeries, MONETIZATION.mini_series + 1), icon: PlaySquare },
   ]
 
@@ -2408,7 +2437,7 @@ function PersonWorkspace({ routeId, onRouteChange, setSections, sections }: Work
 //   )
 // }
 
-function ProfileWorkspace({ routeId, total, wallet, setWallet, setTotal, payout, setPayout, media, views, followers, miniSeries, miniSeriesPerson  }: { routeId: string, total:number, wallet: number, setWallet: Dispatch<SetStateAction<number>>, setTotal: Dispatch<SetStateAction<number>>, payout: Payout, setPayout: Dispatch<SetStateAction<Payout>>, media:number, views:number, followers:number, miniSeries:number, miniSeriesPerson:number }) {
+function ProfileWorkspace({ routeId, total, wallet, setWallet, setTotal, payout, setPayout, media, views, followers, followersRequired, followersPassedForever, miniSeries, miniSeriesPerson  }: { routeId: string, total:number, wallet: number, setWallet: Dispatch<SetStateAction<number>>, setTotal: Dispatch<SetStateAction<number>>, payout: Payout, setPayout: Dispatch<SetStateAction<Payout>>, media:number, views:number, followers:number, followersRequired:number, followersPassedForever:boolean, miniSeries:number, miniSeriesPerson:number }) {
   const [name, setName] = useState(null)
   const [image, setImage] = useState<null | String>(null)
   const [verified, setVerified] = useState<boolean>(false)
@@ -2529,10 +2558,11 @@ function ProfileWorkspace({ routeId, total, wallet, setWallet, setTotal, payout,
   }
 
   if (routeId === 'monetization') {
+    const followersMet = followersPassedForever || followers >= followersRequired
     const monetized =
       media >= MONETIZATION.media &&
       views >= MONETIZATION.views &&
-      followers >= MONETIZATION.followers &&
+      followersMet &&
       miniSeries > MONETIZATION.mini_series
     const activePayMode = payout.mode || detectPayModeFromPhone(payout.phone)
     const activePayLabel = payModeLabel(activePayMode)
@@ -2627,9 +2657,13 @@ function ProfileWorkspace({ routeId, total, wallet, setWallet, setTotal, payout,
               complete={views >= MONETIZATION.views}
             />
             <QualificationRow
-              label={`${MONETIZATION.followers} followers`}
-              value={`${followers} followers`}
-              complete={followers >= MONETIZATION.followers}
+              label={
+                followersPassedForever
+                  ? `${MONETIZATION.followers_cap.toLocaleString()} followers (passed forever)`
+                  : `${followersRequired.toLocaleString()} followers (${MONETIZATION.followers_monthly_step}/month cumulative, cap ${MONETIZATION.followers_cap.toLocaleString()})`
+              }
+              value={`${followers.toLocaleString()} followers`}
+              complete={followersMet}
             />
             <QualificationRow
               label={`More than ${MONETIZATION.mini_series} mini series uploaded`}

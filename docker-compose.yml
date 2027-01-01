@@ -45,7 +45,7 @@ services:
       b2c_initiator_name: null
       b2c_security_credential: null
       b2c_short_code: null
-      sockets_url: https://uko-sockets.onrender.com
+      sockets_url: https://socket.uko-app.co.ke
       SOCKETS_API_KEY: wekesa_socket_key_1234
       min_withdrawal: 100
       socket_room_key: null
@@ -129,7 +129,7 @@ services:
       VITE_ENVIRONMENT: production
       VITE_SOCKET_API_KEY: ""
       VITE_SOCKET_ROOM_KEY: wekesa_socket_key_1234
-      VITE_SOCKET_URL: https://uko-sockets.onrender.com
+      VITE_SOCKET_URL: https://socket.uko-app.co.ke
       VITE_MAIN_APP: http://eden-web-app:3010
       VITE_VERIFY_STATUS: http://eden:5005/verify/status
       VITE_VERIFY_TELEPHONE_CHANGE: http://eden:5005/verify/telephone/change
